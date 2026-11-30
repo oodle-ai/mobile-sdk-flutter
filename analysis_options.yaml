@@ -1,0 +1,22 @@
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  language:
+    strict-casts: true
+    strict-raw-types: true
+  errors:
+    # A future that nothing waits for must end in guardFuture (see
+    # lib/src/core/guard.dart): an error in it reaches the app's handler.
+    unawaited_futures: error
+    discarded_futures: error
+  exclude:
+    - build/**
+    - android/**
+    - ios/**
+
+linter:
+  rules:
+    - unawaited_futures
+    - discarded_futures
+    - avoid_dynamic_calls
+    - prefer_final_locals
