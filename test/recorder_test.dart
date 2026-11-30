@@ -13,6 +13,7 @@ import 'package:oodle_rum_flutter/src/core/session.dart';
 import 'package:oodle_rum_flutter/src/replay/recorder.dart';
 import 'package:oodle_rum_flutter/src/replay/rrweb.dart';
 import 'package:oodle_rum_flutter/src/widgets/oodle_privacy.dart';
+import 'package:oodle_rum_flutter/src/widgets/oodle_rum_app.dart';
 
 const rootKey = Key('replay-root');
 
@@ -115,6 +116,8 @@ void main() {
     resetReplay();
     host = FakeHost();
     replayHost = host;
+    // The slices of a walk and the diff after it run at once.
+    replayLater = (fn) => fn();
     realNow = nowMs;
     now = 1000000;
     nowMs = () => now;
@@ -388,6 +391,64 @@ void main() {
       EventType.meta,
       EventType.fullSnapshot,
     ]);
+  });
+
+  testWidgets('the diff runs in a later turn, and a stop drops it', (
+    tester,
+  ) async {
+    final later = <void Function()>[];
+    replayLater = later.add;
+    await pumpScreen(tester, const Text('Sliced'));
+    initReplay();
+    // The walk ended in its first slice; the diff waits for its turn.
+    flushReplay();
+    expect(host.queued, isEmpty);
+    expect(later, hasLength(1));
+    // A capture while one runs does not start a second walk.
+    captureNow();
+    expect(later, hasLength(1));
+    later.removeAt(0)();
+    flushReplay();
+    expect(types(host.events), [EventType.meta, EventType.fullSnapshot]);
+    expect(jsonEncode(host.events), contains('Sliced'));
+
+    await pumpScreen(tester, const Text('Gone'));
+    captureNow();
+    expect(later, hasLength(1));
+    // The app goes to the background before the diff: it sends nothing.
+    onReplayBackground();
+    later.removeAt(0)();
+    flushReplay();
+    expect(jsonEncode(host.events), isNot(contains('Gone')));
+  });
+
+  // A new widget type above OodleRumApp mounts a new OodleRumApp before
+  // the old one goes. The old one must not clear the new root.
+  testWidgets('replay goes on when the widget above OodleRumApp changes', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    Widget appWith(String text) => OodleRumApp(
+      child: MaterialApp(
+        debugShowCheckedModeBanner: false,
+        home: Scaffold(body: Text(text)),
+      ),
+    );
+    await tester.pumpWidget(
+      Padding(padding: EdgeInsets.zero, child: appWith('Before')),
+    );
+    await tester.pump();
+    initReplay();
+    flushReplay();
+    expect(jsonEncode(host.events), contains('Before'));
+
+    await tester.pumpWidget(Align(child: appWith('After')));
+    await tester.pump();
+    captureNow();
+    flushReplay();
+    expect(jsonEncode(host.events), contains('After'));
   });
 
   test('the href is the view URL, or the app before the first view', () {

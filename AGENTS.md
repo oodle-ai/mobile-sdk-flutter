@@ -1,9 +1,219 @@
 # mobile-sdk-flutter
 
-Flutter RUM SDK for Oodle. Dart does the work; the native plugin code
-(`android/`, `ios/`) only does what Dart cannot.
+Flutter RUM SDK for Oodle (`oodle_rum_flutter`). Dart does the work; the
+native plugin (`android/`, `ios/`) only does what Dart cannot.
 
 You are the owner and long-term maintainer of this codebase, and its design is up to you.
+
+The SDK is a port of the React Native SDK (`oodle-ai/mobile-sdk-reactnative`):
+the same wire format, constants, order of steps and edge cases. Both send
+to one collector and one replay player, so a change of behavior here
+usually needs the same change there, and the other way. Its `AGENTS.md`
+has the history of the rules below. Names follow it (`SESSION_TIMEOUT_MS`
+is `sessionTimeoutMs`, `kebab-case.ts` is `snake_case.dart`), so one
+search finds a rule in both.
+
+## The wire contract is the browser SDK's
+
+The SDK posts the browser SDK's NDJSON envelope to `/v1/rum/ingest`, and
+the collector reads all SDKs with one schema. Keep these rules, or
+sessions and views are counted wrong:
+
+- Every event has `log_record_uid`; one event per session has
+  `session_is_new: 1`. A view is sent as numbered updates
+  (`view_update_seq`): the first has `view_is_new: 1`, the last
+  `view_is_active: 0`.
+- Do not add a wire field: the collector drops a field that its schema
+  does not name. A new field needs a collector change first, then an
+  entry in the React Native SDK's `scripts/collector-fields.json`, then
+  the same entry in `tool/collector-fields.json` (a byte-for-byte copy).
+  The Dart tests and the device checks fail on a field not in the list.
+  `tool/mock-collector.mjs` is a copy too; change both together.
+- Telemetry counter names (`telemetry.dart`) are fixed for the same
+  reason; `tap_fiber_missing` keeps its React Native name.
+- A client span goes out only for a trace that this SDK or the reference
+  SDK started: the app's own tracer sends the span of a `traceparent`
+  that the app set. `beforeSend` does not see spans, so a span's
+  `url.full` has no query string.
+
+## Sending: lose nothing, send nothing twice
+
+An app release is the only way to fix a shipped SDK, so the transport
+(`lib/src/core/transport.dart`) keeps these rules:
+
+- Only answers from the collector (429, 5xx) count toward the retry
+  limit. A send that cannot reach the collector backs off and tries
+  again until the body is too old: a phone can be offline for hours.
+- Every body has an id (`X-Oodle-Batch-Id`) that stays the same on every
+  send and across restarts. A body is sent again when its answer was
+  lost, and the collector stores a body with one id once.
+- The outbox on disk is the only copy of what it holds. Remove it only
+  when its bodies have answers. The retry queue is oldest first, so
+  replay segments arrive in order. A crash is never rate limited.
+- Writes run on the I/O threads, except on the way to the background:
+  there the outbox, the session and the saved context are written
+  synchronously. A backgrounded app can get too little CPU for a queued
+  write to run before the OS ends it. Each step on that way has its own
+  guard, so a step that fails does not stop the outbox write.
+- The SDK's uploads carry `internalRequestHeader`. The resource tracker
+  removes it and skips the request; otherwise each upload records itself
+  and feeds the next upload.
+- A Dart error does not end the app, so there is no fatal path. Only a
+  native crash, read at the next start, has `error_is_crash: 1`.
+
+## A bug in the SDK never reaches the app
+
+An exception that leaves SDK code reaches the app's zone or
+`PlatformDispatcher.onError`: the SDK's own tracker then reports it as an
+app error, and a release app can end. All SDK code that the app's isolate
+runs goes through `lib/src/core/guard.dart`. The guard logs each
+exception and counts it in `sdk_internal_errors`, the only sign of an SDK
+bug. `test/guard_test.dart` enforces:
+
+- No raw `Timer(`, `Timer.periodic(`, `Timer.run(`, `Future.delayed(`,
+  `Future.microtask(`, `scheduleMicrotask(`, `add*FrameCallback(` or
+  `scheduleFrameCallback(` in `lib/` outside `guard.dart` and
+  `timers.dart`. Use `safeTimer`, `safePeriodic`, `safeFrame`,
+  `safePostFrame`, or the `runLater` / `runEvery` / `afterFrame` hooks of
+  `timers.dart`, which tests replace with a fake clock.
+- No `unawaited(`: it hides a future from the analyzer but does not catch
+  its failure. End the future with `guardFuture`. `analysis_options.yaml`
+  makes `unawaited_futures` and `discarded_futures` errors.
+- A callback that must run app code outside the guard has
+  `// unguarded: <reason>` on the line before it.
+- Kotlin: each callback that the platform calls runs its body in
+  `safely { }` or `safe()` (`Safe.kt`), or in a `try` that catches
+  `Throwable`. An exception on any thread ends the app.
+- Swift cannot catch a trap: no `as!`, `try!` or force unwrap, and a
+  float becomes an integer only through `finiteInt` or `finiteInt64`. A
+  line that needs one has `// force: <reason>` or `// trap-free: <reason>`
+  on the line before it.
+
+Rules that no static check finds:
+
+- SDK timers and futures run in `sdkZone`, so their errors stay there.
+- In a wrapper around an app function (an HTTP client, an error handler,
+  `debugPrint`, `beforeSend`, a navigator callback), the SDK's part runs
+  in `guard` and the app's function runs outside it, with its result,
+  exceptions and arguments unchanged.
+- Keep top-level initializers trivial: Dart runs them at first access,
+  outside any guard.
+- The SDK logger writes through `debugPrint` with `logPrefix`, never
+  `print`; the console tracker skips that prefix.
+- `init` waits for each native call, and `OodleRum.runApp` for `init`,
+  for a bounded time: a plugin that never answers must not hold the
+  app's start. `native.dart` checks the form of each result.
+
+`test/chaos_test.dart` breaks one part at a time (the plugin, the
+collector, storage, `beforeSend`) and runs the same app script as with no
+SDK; the app must see the same results. A new hook into the app needs a
+step in that script.
+
+## runApp, the binding and the print zone
+
+Only a zone sees `print` lines, so `OodleRum.runApp` runs the app in one.
+Flutter reports an error when `runApp` runs in a zone other than the
+zone of the binding. So `OodleRum.runApp` makes the binding inside its
+zone, and makes no zone when the app made the binding first (it then
+records `debugPrint` lines only). Keep `ensureInitialized` out of the
+example's `main` before `OodleRum.runApp`.
+
+## Native code does little
+
+Dart code is the same on both platforms and runs in unit tests, so Dart
+does the work. Native code only gives device facts, the storage
+directory (out of device backups), crash capture, the main thread
+watchdog, memory and CPU samples, connectivity, iOS memory warnings and
+the iOS background task. Do not move logic to native code.
+
+- `lib/src/core/native.dart` is the method channel contract
+  (`ai.oodle.rum/native`): names, arguments and JSON result shapes.
+  Change Dart, Kotlin and Swift together. Without the plugin every call
+  gives its fallback, and the SDK runs from Dart alone.
+- Flutter runs Dart on the main thread, so the watchdog also finds long
+  Dart tasks. It does not run in debug builds: a breakpoint would be an
+  ANR.
+- Android reads native crashes and ANR kills from the system exit record
+  (API 30 and later); the JVM handler cannot see them. Each crash handler
+  calls the one installed before it: customers who move from another
+  SDK run both in one app.
+- The iOS signal handler runs on an alternate stack: a stack overflow
+  leaves no room on the thread stack.
+- iOS builds with CocoaPods (`oodle_rum_flutter.podspec`) and with Swift
+  Package Manager (`Package.swift`). Keep their sources and platform
+  versions the same.
+
+## Sessions, views, taps and replay
+
+- A session ends after 15 minutes without user activity (a tap or other
+  action, a new view, a return to the app, a Dart error). Background
+  work passes `activity: false`; otherwise an app left open on one screen
+  starts a new session every 15 minutes. Each launch starts a session of
+  its own, linked to the last one.
+- A return to the app goes on with the view it left. Each view is closed
+  once: readers take a view's vitals from its closing update.
+- A tap is a short touch on a widget with a live tap handler, as in the
+  reference SDK. `OodleRumApp` uses a translucent `Listener` and never
+  joins the gesture arena. `tap_fiber_missing` counts touches with no
+  element: Flutter internals changed. A tap is held for
+  `errorTapWindowMs`; an error in that time makes it an error tap.
+- `walker.dart` gives wireframes of the same form as the React Native
+  native walkers, and `rrweb.dart` must give the same events as the React
+  Native SDK: the Oodle player reads both. A walk runs in short slices
+  with a total budget and a node limit, so it does not hold a frame. A
+  frame between two slices can move the boxes, so the walk reads each box
+  again after a frame, and the next capture walks again. The diff and
+  the serialization run in later turns. A `truncated` snapshot keeps the
+  views after its last node.
+- Rage taps are counted per widget (element), not per name: under
+  `maskAll`, different buttons have the same name.
+- `maskAll` removes tap text only while replay is on (`masksTapText`), so
+  a button has one name in every session.
+- `tool/rrweb-check.mjs` replays the events that the replay tests write to
+  `build/rrweb` with rrweb's own `Replayer`. Keep rrweb pinned
+  (`tool/package.json`) to the versions of the Oodle frontend.
+
+## Tests and CI
+
+```bash
+dart format --output=none --set-exit-if-changed . && flutter analyze && flutter test
+(cd tool && npm ci && node rrweb-check.mjs ../build/rrweb)              # after flutter test
+(cd example/android && ./gradlew :oodle_rum_flutter:testDebugUnitTest)  # Kotlin tests
+```
+
+- `ci.yml` runs these checks (not the Kotlin tests) on Flutter 3.38 and
+  stable, and `flutter pub publish --dry-run`. Then it builds the example
+  with this SDK and the reference SDK, and runs it on an Android emulator
+  and an iOS simulator against the mock collector: a smoke run, then the
+  scenarios of `scripts/ci/`. The app reads each scenario from the mock
+  collector, so a new scenario needs no native change.
+- `compare.yml` (each day, `scripts/compare/`) checks parity and cost
+  against the reference SDK. Where the two differ and it is not clear
+  which is right, do what the reference SDK does, as its data shows.
+  `parity-allowlist.json` explains each known difference.
+- CI shell scripts use `set -euo pipefail`. Do not stop reading a pipe
+  early (`head`, `grep -q`): the writer gets SIGPIPE and the script stops
+  at random.
+
+## Release
+
+1. Set the version in `pubspec.yaml` and `lib/src/version.dart`
+   (`test/version_test.dart` checks that they match; the podspec reads
+   `pubspec.yaml`). Add a `CHANGELOG.md` entry. Merge to `main`.
+2. Push the tag `v<version>`. `publish.yml` checks that the tag matches
+   `pubspec.yaml`, runs analyze and test, and publishes through pub.dev
+   automated publishing (an OIDC token, no secret) in the GitHub
+   environment `pub.dev`.
+3. The first version is published by hand (`flutter pub publish` from a
+   clean checkout of the tag). Then, on the pub.dev admin page of the
+   package, enable publishing from GitHub Actions for
+   `oodle-ai/mobile-sdk-flutter` with the tag pattern `v{{version}}`,
+   and require the environment `pub.dev`. Create that environment in the
+   repository settings.
+
+`.pubignore` keeps CI, scripts, tools, tests and these notes out of the
+package. It replaces `.gitignore` for pub, so a new `.gitignore` entry
+goes there too.
 
 This repo is public. Do not name other vendors or their products in
 files, branch names or commit messages: call the SDK that the comparison

@@ -80,8 +80,13 @@ class OodleNavigatorObserver extends RouteObserver<ModalRoute<Object?>> {
     );
   }
 
+  /// The view routes that were pushed and are not gone, oldest first. A
+  /// page under a popup is in it, so it can be the view again when a page
+  /// above the popup goes.
+  final List<Route<Object?>> _pages = [];
+
   /// [shown] is on top now. When it is not a view, the view of [gone]
-  /// stops.
+  /// stops, and the nearest page under [shown] is the view again.
   void _show(Route<Object?>? shown, Route<Object?>? gone) {
     final info = _info(shown);
     if (shown != null && info != null) {
@@ -89,9 +94,17 @@ class OodleNavigatorObserver extends RouteObserver<ModalRoute<Object?>> {
       _start(shown, info);
       return;
     }
-    // A popup over a page: the page goes on as the current view.
-    if (shown != null && !routeFilter(shown)) return;
-    if (gone != null && _info(gone) != null) OodleRum.stopView(_keyOf(gone));
+    if (gone == null || _info(gone) == null) return;
+    // A page went, and a popup or nothing is on top. The page under the
+    // popup shows again. Without this, the view of the page that went
+    // stays open while the user sees another page.
+    OodleRum.stopView(_keyOf(gone));
+    for (final page in _pages.reversed) {
+      if (!page.isActive) continue;
+      final below = _info(page);
+      if (below != null) _start(page, below);
+      return;
+    }
   }
 
   @override
@@ -99,26 +112,39 @@ class OodleNavigatorObserver extends RouteObserver<ModalRoute<Object?>> {
     super.didPush(route, previousRoute);
     guardVoid(() {
       final info = _info(route);
-      if (info != null) _start(route, info);
+      if (info == null) return;
+      _pages.add(route);
+      _start(route, info);
     });
   }
 
   @override
   void didPop(Route<Object?> route, Route<Object?>? previousRoute) {
     super.didPop(route, previousRoute);
-    guardVoid(() => _show(previousRoute, route));
+    guardVoid(() {
+      _pages.remove(route);
+      _show(previousRoute, route);
+    });
   }
 
   @override
   void didReplace({Route<Object?>? newRoute, Route<Object?>? oldRoute}) {
     super.didReplace(newRoute: newRoute, oldRoute: oldRoute);
-    guardVoid(() => _show(newRoute, oldRoute));
+    guardVoid(() {
+      final i = oldRoute == null ? -1 : _pages.indexOf(oldRoute);
+      if (i >= 0) _pages.removeAt(i);
+      if (newRoute != null && _info(newRoute) != null) {
+        _pages.insert(i >= 0 ? i : _pages.length, newRoute);
+      }
+      _show(newRoute, oldRoute);
+    });
   }
 
   @override
   void didRemove(Route<Object?> route, Route<Object?>? previousRoute) {
     super.didRemove(route, previousRoute);
     guardVoid(() {
+      _pages.remove(route);
       // The removed route can be under the top one; its view stops only
       // when it is the current view (stopView checks the key).
       if (_info(route) != null) OodleRum.stopView(_keyOf(route));

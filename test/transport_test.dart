@@ -544,6 +544,18 @@ void main() {
     expect(pendingCounts().retries, 0);
   });
 
+  test('drops a body on a redirect, and counts the drop', () async {
+    // The SDK does not follow a redirect: a POST that follows one can
+    // lose its body. A body that is sent again gets the same answer.
+    collector.status = 308;
+    enqueue('events', {'n': 1});
+    flush();
+    await time.runAll();
+    expect(collector.sent, hasLength(1));
+    expect(pendingCounts().retries, 0);
+    expect(takeTelemetry()!['transport_drops'], 1);
+  });
+
   test('holds events while consent is pending and sends them later', () async {
     var granted = false;
     setCanSend(() => granted);

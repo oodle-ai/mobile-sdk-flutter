@@ -320,4 +320,34 @@ void main() {
     guardFuture(started);
     await h.dispose();
   });
+
+  test(
+    'gives the errors of the app to onError, as runZonedGuarded does',
+    () async {
+      final h = await startRum(init: false);
+      final caught = <Object>[];
+      await OodleRum.runApp(
+        chaosConfig,
+        () => Future<void>.error(StateError('app failure')),
+        onError: (e, _) => caught.add(e),
+      );
+      await settleAsync();
+      expect(caught.map((e) => '$e'), ['Bad state: app failure']);
+      expect(OodleRum.isInitialized(), isTrue);
+      await h.dispose();
+    },
+  );
+
+  test('runs the app in the zone of a binding that the app made', () async {
+    // The test binding exists before runApp, as the binding of an app
+    // that starts another SDK first. Flutter reports "Zone mismatch"
+    // when runApp runs in another zone.
+    final h = await startRum(init: false);
+    final outer = Zone.current;
+    Zone? inner;
+    await OodleRum.runApp(chaosConfig, () => inner = Zone.current);
+    expect(inner, same(outer));
+    expect(OodleRum.isInitialized(), isTrue);
+    await h.dispose();
+  });
 }

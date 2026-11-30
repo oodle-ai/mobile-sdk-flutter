@@ -179,8 +179,15 @@ class FakeNative extends NativeBridge {
     return true;
   }
 
+  /// Records (ANRs, hangs) that the next drain gives, once.
+  List<NativeEvent> pendingEvents = [];
+
   @override
-  Future<List<NativeEvent>> drainNativeEvents() async => const [];
+  Future<List<NativeEvent>> drainNativeEvents() async {
+    final out = pendingEvents;
+    pendingEvents = [];
+    return out;
+  }
 
   @override
   Future<bool> startVitals() async => true;

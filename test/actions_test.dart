@@ -216,6 +216,49 @@ void main() {
       expect(tap['action_text'], '');
     });
 
+    // Under mask-all, different buttons have one name. Rage taps count the
+    // taps on one target, so taps on three buttons are not a rage tap.
+    testWidgets('fast taps on three masked buttons are no rage tap', (
+      tester,
+    ) async {
+      h =
+          await tester.runAsync(
+                () => startRum(
+                  config: configWith(
+                    replay: const SessionReplayConfig(sampleRate: 0),
+                  ),
+                ),
+              )
+              as RumHarness;
+      const labels = ['One', 'Two', 'Three'];
+      await tester.pumpWidget(
+        app(
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final label in labels)
+                ElevatedButton(onPressed: () {}, child: Text(label)),
+            ],
+          ),
+        ),
+      );
+      for (final label in labels) {
+        await tester.tap(find.text(label));
+      }
+      var all = await actions(tester);
+      final taps = all.where((e) => e['action_type'] == 'tap').toList();
+      expect(taps, hasLength(3));
+      expect(taps.map((t) => t['action_name']).toSet(), {'Button(unknown)'});
+      expect(all.where((e) => e['action_type'] == 'rage_tap'), isEmpty);
+
+      // Three fast taps on one of them are a rage tap.
+      for (var i = 0; i < 3; i++) {
+        await tester.tap(find.text('Two'));
+      }
+      all = await actions(tester);
+      expect(all.where((e) => e['action_type'] == 'rage_tap'), hasLength(1));
+    });
+
     testWidgets('no taps when interactions are off', (tester) async {
       h =
           await tester.runAsync(

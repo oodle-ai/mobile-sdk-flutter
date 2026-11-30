@@ -64,6 +64,22 @@ void main() {
       expect(views.getActiveView()!.id, id);
     });
 
+    test('stops the view of a page that is popped onto a dialog', () {
+      final o = OodleNavigatorObserver();
+      final home = page('/home');
+      final dialog = RawDialogRoute<void>(
+        pageBuilder: (_, _, _) => const SizedBox(),
+        settings: const RouteSettings(name: 'dialog'),
+      );
+      final details = page('/details');
+      o.didPush(home, null);
+      o.didPush(dialog, home);
+      o.didPush(details, dialog);
+      expect(current(), '/details');
+      o.didPop(details, dialog);
+      expect(current(), isNot('/details'));
+    });
+
     test('skips a route without a name, and stops the view when the last '
         'page goes', () {
       final o = OodleNavigatorObserver();

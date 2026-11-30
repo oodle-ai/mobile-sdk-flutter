@@ -197,8 +197,11 @@ int _timeSpentMs(_ActiveView v, int now) {
   return d < 0 ? 0 : d;
 }
 
-void _send(_ActiveView v, bool last) {
-  _collectVitals(v);
+/// Sends an update of [v]. A view that the app left in the background
+/// ([fromBackground]) takes no vitals: the time away has no frames, and
+/// readers take the vitals of a view from its last update.
+void _send(_ActiveView v, bool last, {bool fromBackground = false}) {
+  if (!fromBackground) _collectVitals(v);
   v.seq++;
   final now = nowMs();
   final d = deviceInfo();
@@ -331,7 +334,7 @@ void startView(
   final left = _paused;
   if (left != null) {
     _paused = null;
-    _send(left, true);
+    _send(left, true, fromBackground: true);
   }
   final viewName = name == null || name.isEmpty ? key : name;
   final url = viewUrlFor(viewName);
@@ -377,7 +380,7 @@ void stopView([String? key]) {
   final left = _paused;
   if (_active == null && left != null && (key == null || left.key == key)) {
     _paused = null;
-    _send(left, true);
+    _send(left, true, fromBackground: true);
     return;
   }
   final v = _active;
@@ -451,7 +454,7 @@ void resumeViews() {
   if (isSessionExpired() || peekSession()?.id != v.sessionId) {
     // The view that the app left closes in its own session, which has
     // ended.
-    _send(v, true);
+    _send(v, true, fromBackground: true);
     startView(v.key, name: v.name, attributes: v.attributes);
     return;
   }

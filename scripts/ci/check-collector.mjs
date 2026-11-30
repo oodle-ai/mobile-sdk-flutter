@@ -38,7 +38,10 @@ for (const [id, n] of sessions) check(n === 1, `session ${id.slice(0, 8)} has on
 for (const name of ['Home', 'Orders', 'Comms', 'More']) {
   check(views.some((v) => v.app_screen_name === name), `view ${name}`);
 }
-check(views.some((v) => v.view_update_seq === 1 && v.view_is_new === 1), 'a view starts with view_is_new');
+// Unsent updates of one view merge into the newest, which keeps
+// view_is_new (lib/src/events/emit.dart). So the first update that
+// arrives can have a seq above 1.
+check(views.some((v) => v.view_is_new === 1), 'a view starts with view_is_new');
 check(views.some((v) => v.view_is_active === 0), 'a view ends with view_is_active 0');
 check(views.some((v) => v.app_start_ms > 0), 'app start time on a view');
 check(views.some((v) => v.memory_max_bytes > 0), 'native memory vitals on a view');

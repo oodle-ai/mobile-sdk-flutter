@@ -27,6 +27,7 @@ class TapTarget {
     required this.label,
     required this.path,
     required this.private,
+    this.element,
   });
 
   /// `Button(Save draft)`
@@ -45,6 +46,10 @@ class TapTarget {
   /// subtree. The label is then empty, and the tap position must not be
   /// sent.
   final bool private;
+
+  /// The element of the target widget. Rage taps count the taps on one
+  /// target, and under `maskAll` many targets have the same name.
+  final Element? element;
 }
 
 /// True when tap labels must have no text: the replay is on and masks all
@@ -317,13 +322,21 @@ String clipLabel(String s) {
 
 /// Visits the subtree under [root] depth first, in child order, until
 /// [visit] returns true. An `Icon` is not entered: its glyph is text, but
-/// not a label. Gives true when [visit] stopped the walk.
+/// not a label. A hidden or masked `OodlePrivacy` subtree is not entered:
+/// the replay does not show its text, so a tap label must not send it (a
+/// list tile with a masked email in its title). Gives true when [visit]
+/// stopped the walk.
 bool _search(Element root, bool Function(Element e) visit) {
   var visited = 0;
   var found = false;
   void walk(Element e) {
     if (found || visited >= _maxTextNodes) return;
     visited++;
+    final w = e.widget;
+    if (w is OodlePrivacy &&
+        (w.level == PrivacyLevel.hidden || w.level == PrivacyLevel.mask)) {
+      return;
+    }
     if (visit(e)) {
       found = true;
       return;
@@ -568,5 +581,6 @@ TapTarget? resolveTapTarget(
     label: label,
     path: names.reversed.join(' > '),
     private: isPrivate,
+    element: target,
   );
 }

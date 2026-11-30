@@ -64,6 +64,17 @@ class _PreviousOverrides extends HttpOverrides {
   }
 }
 
+/// Overrides that make their client with `HttpClient()`, as some
+/// libraries do, which comes back to the SDK's overrides.
+class _NestedOverrides extends HttpOverrides {
+  int made = 0;
+  @override
+  HttpClient createHttpClient(SecurityContext? context) {
+    made++;
+    return HttpClient(context: context);
+  }
+}
+
 Future<String> get(String url, {Map<String, String> headers = const {}}) async {
   final client = HttpClient();
   try {
@@ -217,6 +228,32 @@ void main() {
     await h.settle();
     expect(h.events('resource').single['http_response_status_code'], 200);
     expect(h.events('error'), isEmpty);
+  });
+
+  test('a second listen on a body throws to the app', () async {
+    await start();
+    final client = HttpClient();
+    final req = await client.getUrl(Uri.parse('${server.base}/orders'));
+    final res = await req.close();
+    final done = res.drain<void>();
+    expect(() => res.listen((_) {}), throwsStateError);
+    await done;
+    client.close();
+    await h.settle();
+    expect(h.events('resource'), hasLength(1));
+  });
+
+  test('records a request once when the previous overrides call '
+      'HttpClient()', () async {
+    h = await startRum(config: configWith());
+    final previous = _NestedOverrides();
+    HttpOverrides.global = previous;
+    installResourceTracking();
+    views.startView('home');
+    expect(await get('${server.base}/orders'), '{"orders":[1,2,3]}');
+    expect(previous.made, 1);
+    await h.settle();
+    expect(h.events('resource'), hasLength(1));
   });
 
   test(

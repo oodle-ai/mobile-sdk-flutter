@@ -96,6 +96,17 @@ const int _nativeWaitMs = 2000;
 /// makes before it is done are buffered.
 const int _runAppWaitMs = 3000;
 
+/// True when the app made the Flutter binding already. The getter throws
+/// when there is no binding, in debug and in release builds.
+bool _bindingExists() {
+  try {
+    WidgetsBinding.instance;
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
 /// The value of [fn], or [fallback] when it throws, fails or takes more
 /// than [ms] milliseconds.
 Future<T> _bounded<T>(
@@ -150,6 +161,10 @@ Future<bool> _initUnchecked(OodleRumConfig input) async {
     logger.error('init() failed: ${resolved.error}');
     return false;
   }
+  // The consent of the config is set before the first wait. A consent
+  // that the app sets while init() waits must stay: otherwise the config
+  // value replaces a decline, and the SDK records a user who said no.
+  setConsentState(config.trackingConsent);
   // Native calls need the binding.
   guardVoid(WidgetsFlutterBinding.ensureInitialized);
   // Storage and device facts first: the first event reads both.
@@ -159,7 +174,6 @@ Future<bool> _initUnchecked(OodleRumConfig input) async {
 
   setVerbosity(config.verbosity);
   setConfig(config);
-  setConsentState(config.trackingConsent);
   session.setSampleRates(
     config.sessionSampleRate,
     config.replay.sampleRate.toDouble(),
@@ -215,7 +229,10 @@ Future<bool> _initUnchecked(OodleRumConfig input) async {
         guardVoid(recorder.onReplayBackground);
         guardVoid(_flushTelemetry);
       },
-      onForeground: (_) => guardVoid(recorder.onReplayForeground),
+      onForeground: (_) {
+        guardVoid(vitals.onVitalsForeground);
+        guardVoid(recorder.onReplayForeground);
+      },
     ),
   );
   _syncCollectors();
@@ -265,10 +282,31 @@ class OodleRum {
   /// calls [init], and runs [appRunner] (which calls `runApp`). With
   /// `trackConsole`, all of it runs in a zone that records `print`
   /// lines, so the binding and `runApp` are in the same zone.
+  ///
+  /// When the app made the binding before this call, the SDK does not
+  /// make the zone: Flutter reports an error when `runApp` runs in a
+  /// zone other than the zone of the binding. Then the SDK records
+  /// `debugPrint` lines but not `print` lines.
+  ///
+  /// An app that catches errors with `runZonedGuarded` gives its handler
+  /// as [onError], and does not make a zone in [appRunner]. The binding
+  /// keeps the zone that it was made in for all frame and input
+  /// callbacks, and the SDK makes the binding before [appRunner] runs.
+  /// So a zone made in [appRunner] does not get the errors of the UI.
+  /// With [onError], all of it runs in a guarded zone, and the errors go
+  /// to [onError] as they do without the SDK.
   static Future<void> runApp(
     OodleRumConfig config,
-    FutureOr<void> Function() appRunner,
-  ) async {
+    FutureOr<void> Function() appRunner, {
+    void Function(Object error, StackTrace stack)? onError,
+  }) async {
+    final useZone = config.trackConsole && !guard(_bindingExists, true);
+    if (config.trackConsole && !useZone) {
+      logger.debug(
+        'The binding was made before OodleRum.runApp, so print lines '
+        'are not recorded. debugPrint lines are recorded.',
+      );
+    }
     var ran = false;
     Future<void> body() async {
       ran = true;
@@ -279,8 +317,22 @@ class OodleRum {
       await appRunner();
     }
 
+    if (onError != null) {
+      final done = Completer<void>();
+      // unguarded: the app's zone. An error of the app's code goes to
+      // onError, as in runZonedGuarded without the SDK.
+      runZonedGuarded<void>(() {
+        final run = useZone ? errors.runWithConsoleTracking(body) : body();
+        // The error still goes to onError: this zone is the app's.
+        // ignore: discarded_futures
+        run.whenComplete(() {
+          if (!done.isCompleted) done.complete();
+        });
+      }, onError);
+      return done.future;
+    }
     try {
-      if (config.trackConsole) {
+      if (useZone) {
         await errors.runWithConsoleTracking(body);
       } else {
         await body();
@@ -469,7 +521,13 @@ class OodleRum {
   static void flush() {
     guardVoid(() {
       if (!_initialized) return;
-      guardFuture(errors.drainNativeEvents());
+      // Native records arrive after this flush, so they get one of
+      // their own.
+      guardFuture(
+        errors.drainNativeEvents().whenComplete(
+          () => guardVoid(transport.flush),
+        ),
+      );
       views.flushActiveView();
       guardVoid(recorder.flushReplay);
       transport.flush();

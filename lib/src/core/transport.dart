@@ -239,16 +239,28 @@ double Function() retryRandom = randomUnit;
 
 HttpClient? _client;
 
+/// Gives the plain `dart:io` client. An `HttpOverrides` that the app or
+/// another SDK set before Oodle wraps each new client. Through it, the
+/// SDK's uploads, with their API key, would be recorded by that code.
+class _PlainHttp extends HttpOverrides {}
+
+bool _redirectWarned = false;
+
 Future<PostResult> _httpPost(
   String url,
   Map<String, String> headers,
   List<int> body,
 ) async {
-  final client = _client ??= HttpClient()
-    ..connectionTimeout = const Duration(milliseconds: _requestTimeoutMs);
+  final client = _client ??= HttpOverrides.runWithHttpOverrides<HttpClient>(
+    () => HttpClient(),
+    _PlainHttp(),
+  )..connectionTimeout = const Duration(milliseconds: _requestTimeoutMs);
   HttpClientRequest? request;
   Future<PostResult> send() async {
     final req = request = await client.postUrl(Uri.parse(url));
+    // A redirect is an answer of its own (see _send): a POST that follows
+    // one can lose its body or change to a GET.
+    req.followRedirects = false;
     headers.forEach(req.headers.set);
     req.contentLength = body.length;
     req.add(body);
@@ -618,7 +630,18 @@ Future<void> _sendBody(_RetryItem item) async {
       _removeInFlight(item);
       _addRetry(item, _Failure.unreachable);
     } else {
-      if (res.status >= 400) {
+      if (res.status >= 300 && res.status < 400) {
+        // The SDK does not follow a redirect: the endpoint must be the
+        // final URL. A body that is sent again gets the same answer.
+        if (!_redirectWarned) {
+          _redirectWarned = true;
+          logger.error(
+            'The collector answered a redirect (HTTP ${res.status}). '
+            'Set endpoint to the final URL.',
+          );
+        }
+        _onDropped(item.carriesReplay);
+      } else if (res.status >= 400) {
         // The request itself is wrong (bad key, bad body). Sending it
         // again cannot succeed.
         if ((res.status == 401 || res.status == 403) && !_authWarned) {
@@ -1031,6 +1054,7 @@ void resetTransport() {
   _canSend = () => true;
   _replayDropHandler = null;
   _authWarned = false;
+  _redirectWarned = false;
   _rateLimitedUntil.clear();
   _poster = _httpPost;
   _isolateCompressBytes = 64 * 1024;

@@ -1,0 +1,76 @@
+# Files that `dart pub publish` leaves out of the package.
+#
+# This file replaces .gitignore of this directory for pub (the .gitignore
+# files of subdirectories still apply). So the entries of .gitignore come
+# again here first. A file that only the repository needs goes after
+# them: the package holds what an app needs to build, the symbol upload
+# tool, and the example.
+
+# --- The entries of .gitignore ---
+
+# Dart and Flutter
+.dart_tool/
+.packages
+build/
+pubspec.lock
+.flutter-plugins
+.flutter-plugins-dependencies
+coverage/
+
+# Android
+android/.gradle/
+android/build/
+android/.cxx/
+android/local.properties
+*.iml
+
+# iOS
+ios/build/
+ios/Pods/
+ios/.symlinks/
+**/xcuserdata/
+
+# Node tools (mock collector, rrweb check)
+node_modules/
+
+# Local data of the mock collector
+.collector/
+
+.DS_Store
+.idea/
+.claude/
+
+# --- Files of the repository only ---
+
+# CI, the device scenarios, the comparison runs and the Node checks. No
+# code of the package or of bin/upload.dart reads a file in them.
+.github/
+scripts/
+tool/
+
+# Tests: Dart, and the unit tests of the Android plugin. An app does not
+# run the tests of a plugin.
+test/
+android/src/test/
+
+# Notes for the maintainers and their agents.
+AGENTS.md
+CLAUDE.md
+
+# The example: pub.dev shows example/lib and example/pubspec.yaml. Build
+# outputs and the files that a local build makes stay out.
+example/build/
+example/.dart_tool/
+example/pubspec.lock
+example/.flutter-plugins-dependencies
+example/android/.gradle/
+example/android/local.properties
+example/android/app/src/main/java/io/flutter/plugins/
+example/ios/Pods/
+example/ios/Podfile.lock
+example/ios/.symlinks/
+example/ios/Flutter/ephemeral/
+example/ios/Flutter/Generated.xcconfig
+example/ios/Flutter/flutter_export_environment.sh
+example/ios/Flutter/Flutter.podspec
+example/ios/Runner/GeneratedPluginRegistrant.*

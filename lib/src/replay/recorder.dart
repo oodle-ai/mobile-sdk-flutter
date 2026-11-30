@@ -53,6 +53,17 @@ const int maxHiddenAreas = 200;
 /// next one can start. With no change on the screen, no frame comes.
 const int _captureWaitMs = 2000;
 
+/// Runs [fn] in a later turn of the event loop. Each slice of a walk, and
+/// the diff and serialization after it, run in a turn of their own, so a
+/// frame does not wait for a whole capture. Tests replace it to run the
+/// steps of a capture at once.
+@visibleForTesting
+void Function(void Function() fn) replayLater = _nextTurn;
+
+void _nextTurn(void Function() fn) {
+  safeTimer(Duration.zero, fn);
+}
+
 /// What the recorder needs from the rest of the SDK. Tests replace
 /// [replayHost].
 class ReplayHost {
@@ -100,6 +111,9 @@ List<Timer> _followUps = [];
 /// The capture that waits for a frame: its token and when it was asked.
 int _captureToken = 0;
 int _captureAskedAt = 0;
+
+/// A walk, or the diff after it, runs. A new capture waits for it.
+bool _busy = false;
 bool _pendingFull = true;
 int _lastFullAt = 0;
 List<Map<String, Object?>> _segment = [];
@@ -197,7 +211,7 @@ void _push(List<RRWebEvent> events) {
 /// be sent.
 void _capture() {
   final recorder = _recorder;
-  if (!_recording || recorder == null) return;
+  if (!_recording || recorder == null || _busy) return;
   final now = nowMs();
   if (_captureAskedAt != 0 && now - _captureAskedAt < _captureWaitMs) return;
   final full = _pendingFull || now - _lastFullAt > fullSnapshotEveryMs;
@@ -213,8 +227,10 @@ void _capture() {
 
   // The walk reads the trees as the last frame left them. When a frame is
   // due (something changed), the walk waits for it, so it does not read a
-  // tree that waits for build or layout. With no frame due, the trees are
-  // as the screen shows them, and the walk runs now.
+  // tree that waits for build or layout. It starts in a turn after that
+  // frame, not in its post-frame callback, so it does not make the frame
+  // longer. With no frame due, the trees are as the screen shows them, and
+  // the walk starts now.
   var idle = true;
   try {
     final binding = SchedulerBinding.instance;
@@ -227,34 +243,91 @@ void _capture() {
   if (idle) {
     run();
   } else {
-    safePostFrame(run);
+    safeFrame(run);
   }
 }
 
+void _captureFailed(Object e) {
+  incrTelemetry('replay_capture_failures');
+  logger.debug('wireframe capture failed', e);
+}
+
+/// Starts a walk. Its slices run in turns of their own ([replayLater]).
 void _walkAndApply() {
   final recorder = _recorder;
   final root = _root;
-  if (!_recording || recorder == null || root == null) return;
+  if (!_recording || recorder == null || root == null || _busy) return;
+  final token = _captureToken;
+  final at = nowMs();
+  final WireframeWalk? walk;
   try {
-    final now = nowMs();
-    final full = _pendingFull || now - _lastFullAt > fullSnapshotEveryMs;
-    final snapshot = captureWireframes(root, maxNodes: maxNodes);
-    if (snapshot == null || !(snapshot.width > 0)) return;
+    walk = startWireframeWalk(
+      root,
+      maxNodes: maxNodes,
+      maskDrawings:
+          replayHost.config()?.replay.textAndInputPrivacy ==
+          TextAndInputPrivacy.maskAll,
+    );
+  } catch (e) {
+    _captureFailed(e);
+    return;
+  }
+  if (walk == null) return;
+  _busy = true;
+  _stepWalk(walk, at, token);
+}
+
+/// Runs one slice of [walk]. When the walk is done, the diff and the
+/// serialization run in a later turn.
+void _stepWalk(WireframeWalk walk, int at, int token) {
+  // The loop stopped (background, a new session, consent): `_stopLoop`
+  // made the recorder free again.
+  if (token != _captureToken || !_recording) return;
+  final WireframeSnapshot? snapshot;
+  try {
+    if (!walk.step()) {
+      replayLater(() => _stepWalk(walk, at, token));
+      return;
+    }
+    snapshot = walk.finish();
+  } catch (e) {
+    _busy = false;
+    _captureFailed(e);
+    return;
+  }
+  if (snapshot == null || !(snapshot.width > 0)) {
+    _busy = false;
+    return;
+  }
+  try {
     final areas = privateAreas(snapshot);
     // A cut walk did not reach every view: keep the areas known before,
     // up to a limit, as repeated cut walks would add the same areas again.
     _hiddenAreas = snapshot.truncated
         ? [...areas, ..._hiddenAreas].take(maxHiddenAreas).toList()
         : areas;
-    final result = recorder.apply(snapshot, now, replayHost.href(), full);
+  } catch (e) {
+    _captureFailed(e);
+  }
+  replayLater(() => _applySnapshot(snapshot!, at, token));
+}
+
+/// Turns a snapshot into replay events, and queues them.
+void _applySnapshot(WireframeSnapshot snapshot, int at, int token) {
+  if (token != _captureToken) return;
+  _busy = false;
+  final recorder = _recorder;
+  if (!_recording || recorder == null) return;
+  try {
+    final full = _pendingFull || at - _lastFullAt > fullSnapshotEveryMs;
+    final result = recorder.apply(snapshot, at, replayHost.href(), full);
     if (result.full) {
       _pendingFull = false;
-      _lastFullAt = now;
+      _lastFullAt = at;
     }
     _push(result.events);
   } catch (e) {
-    incrTelemetry('replay_capture_failures');
-    logger.debug('wireframe capture failed', e);
+    _captureFailed(e);
   }
 }
 
@@ -282,9 +355,10 @@ void _stopLoop() {
     t.cancel();
   }
   _followUps = [];
-  // A capture that waits for a frame does not run.
+  // A capture that waits for a frame, or a walk in slices, does not go on.
   _captureToken++;
   _captureAskedAt = 0;
+  _busy = false;
 }
 
 /// Starts or stops recording to match the settings, consent and app state.
@@ -379,6 +453,14 @@ void setReplayRoot(Element? root) {
     // A new root is a new screen. Capture it after its first frame.
     _pendingFull = true;
     safeFrame(_capture);
+  });
+}
+
+/// Clears the replay root only when it is still [root]. An `OodleRumApp`
+/// that goes calls it: a new one can have set its own root first.
+void releaseReplayRoot(Element root) {
+  guardVoid(() {
+    if (identical(_root, root)) setReplayRoot(null);
   });
 }
 
@@ -533,5 +615,6 @@ void resetReplay() {
   _dragging = false;
   _hiddenAreas = [];
   replayHost = const ReplayHost();
+  replayLater = _nextTurn;
   resetWalker();
 }

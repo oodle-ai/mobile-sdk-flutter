@@ -42,6 +42,20 @@ void addAction(String name, [Map<String, Object?>? attributes]) {
 
 List<({String name, int t})> _recentTaps = [];
 
+/// An id for each target element, for rage taps.
+final Expando<int> _targetIds = Expando('oodle-tap-target');
+int _nextTargetId = 1;
+
+/// Rage taps count the taps on one target: one element. The React Native
+/// SDK counts by name, and its names keep the component that owns the
+/// handler. Under `maskAll` the names here lose their text, so different
+/// buttons have one name (`Button(unknown)`), and taps on three of them
+/// would be a rage tap.
+int _targetId(Element? element) {
+  if (element == null) return 0;
+  return _targetIds[element] ??= _nextTargetId++;
+}
+
 bool _trackRage(String name, int at) {
   _recentTaps = _recentTaps.where((x) => at - x.t <= rageWindowMs).toList()
     ..add((name: name, t: at));
@@ -137,7 +151,8 @@ void recordTap(
     'is_frustration': 0,
   }, at ?? end.t);
   final view = getCurrentViewInfo();
-  if (_trackRage('${view?.id ?? ''}:${target.name}', end.t)) {
+  final targetId = _targetId(target.element);
+  if (_trackRage('${view?.id ?? ''}:${target.name}:$targetId', end.t)) {
     emit({
       ...base,
       'action_id': uuid(),

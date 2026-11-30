@@ -6,15 +6,18 @@
 /// The snapshot has the same form as the one that the native walkers of the
 /// React Native SDK give, so both SDKs share `rrweb.dart` and the player.
 ///
-/// One walk runs in one synchronous pass on the UI isolate, after a frame,
-/// when the trees are laid out and painted. The React Native walkers run in
-/// slices of a few milliseconds and give the main thread back between
-/// slices. That does not work here: the Element tree can change at the next
-/// frame, and a walk that goes on across frames would mix two screens and
-/// read render objects that wait for layout. So the walk has a total time
-/// budget ([walkBudgetMs]) and a node limit instead. When it stops early,
-/// the snapshot is `truncated`: the views after the last node are kept as
-/// they were, not removed.
+/// A walk runs on the UI isolate in slices of [walkSliceMs], as the native
+/// walkers of the React Native SDK do, and gives the isolate back between
+/// slices ([WireframeWalk.step]), so frames can draw while it goes on. It
+/// has a total time budget ([walkBudgetMs]), a wall time limit
+/// ([walkMaxWallMs]) and a node limit. When it stops early, the snapshot
+/// is `truncated`: the views after the last node are kept as they were,
+/// not removed.
+///
+/// A slice never runs during a frame, so the trees that it reads are laid
+/// out. A frame between two slices can move views: the transform that a
+/// parent gave its children before that frame is not used again, and each
+/// box gets its transform from the tree as it is now.
 library;
 
 import 'dart:convert';
@@ -32,6 +35,7 @@ import 'package:flutter/foundation.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart' show DarwinPlatformViewController;
 
 import '../core/clock.dart';
@@ -40,8 +44,22 @@ import '../core/privacy.dart';
 import '../widgets/oodle_privacy.dart';
 import 'rrweb.dart';
 
-/// UI isolate time of one walk. A longer walk stops ("truncated").
+/// UI isolate time of one slice of a walk. The walk gives the isolate back
+/// between slices, so a frame does not wait for a whole walk.
+const int walkSliceMs = 4;
+
+/// UI isolate time of all slices of one walk. A longer walk stops
+/// ("truncated").
 const int walkBudgetMs = 40;
+
+/// A walk that takes longer than this, in slices, stops: the screen keeps
+/// changing.
+const int walkMaxWallMs = 1000;
+
+/// Drawings that one walk draws again. Each one records a picture on the
+/// UI isolate. The ones after the limit keep their last picture, and the
+/// next capture walks again to draw them ([screenChangedSinceWalk]).
+const int maxVectorPaintsPerWalk = 8;
 
 /// A drawing without a known content (a `CustomPaint`) is drawn again at
 /// most this often. Its content cannot be read, so it is drawn to see.
@@ -113,6 +131,25 @@ bool _frameHookArmed = false;
 /// True when the screen can differ from the last walk.
 bool screenChangedSinceWalk() => _changed;
 
+/// Goes up at each frame. A walk that sees it change between two slices
+/// does not use the transforms that it read before that frame.
+int _frameEpoch = 0;
+bool _epochHooked = false;
+
+void _onFrame(Duration _) {
+  _frameEpoch++;
+}
+
+void _hookFrameEpoch() {
+  if (_epochHooked) return;
+  try {
+    SchedulerBinding.instance.addPersistentFrameCallback(guarded1(_onFrame));
+    _epochHooked = true;
+  } catch (_) {
+    // No binding: nothing draws, so no frame comes between slices.
+  }
+}
+
 void _armFrameHook() {
   if (_frameHookArmed) return;
   _frameHookArmed = true;
@@ -129,30 +166,94 @@ void resetWalker() {
   _webViewTypes.clear();
 }
 
-/// Walks the tree under [root]. Returns null when [root] has no laid out
-/// box. Call it after a frame (see `recorder.dart`), never during a build,
-/// layout or paint.
-WireframeSnapshot? captureWireframes(
+/// A walk of the tree under a root, in slices. Call [step] in turns of
+/// the event loop until it gives true, then [finish].
+class WireframeWalk {
+  WireframeWalk._(this._walk, this._width, this._height);
+
+  final _Walk _walk;
+  final double _width;
+  final double _height;
+
+  /// Runs one slice of the walk. True when the walk is done.
+  bool step() => _walk.step();
+
+  /// Test hook: the wireframes so far.
+  @visibleForTesting
+  int get nodeCount => _walk.nodes.length;
+
+  /// The snapshot of a done walk, or null when the root left the screen.
+  WireframeSnapshot? finish() {
+    final walk = _walk;
+    if (!walk.root.attached) return null;
+    // A drawing that waits for the next walk must not let the next capture
+    // skip an unchanged screen.
+    if (walk.vectorsDeferred) _changed = true;
+    return WireframeSnapshot(
+      width: _width,
+      height: _height,
+      nodes: walk.nodes,
+      truncated: walk.truncated,
+      masks: walk.masks.isEmpty ? null : walk.masks,
+    );
+  }
+}
+
+/// Starts a walk of the tree under [root]. Returns null when [root] has no
+/// laid out box. Call it and [WireframeWalk.step] after a frame, never
+/// during a build, layout or paint (see `recorder.dart`).
+///
+/// With [maskDrawings] (the replay masks all text), a `CustomPaint` gives
+/// no picture outside an `allow` subtree, as an image gives none: the app
+/// draws user values with it (a signature, a chart). Icon glyphs and the
+/// painters of the framework show no user data, and keep their pictures.
+WireframeWalk? startWireframeWalk(
   Element root, {
   int maxNodes = 2000,
   int budgetMs = walkBudgetMs,
+  int sliceMs = walkSliceMs,
+  bool maskDrawings = false,
 }) {
   if (!root.mounted) return null;
   final ro = root.renderObject;
   if (ro is! RenderBox || !ro.attached || !_laidOut(ro)) return null;
   final size = ro.size;
   if (size.isEmpty) return null;
-  final walk = _Walk(ro, maxNodes, budgetMs * 1000, _devicePixelRatio(root));
-  walk.run(root);
+  _hookFrameEpoch();
+  final walk = _Walk(
+    ro,
+    maxNodes,
+    budgetMs * 1000,
+    sliceMs * 1000,
+    _devicePixelRatio(root),
+    maskDrawings: maskDrawings,
+  );
+  walk.begin(root);
+  // A frame during the walk can change the screen: the next capture must
+  // walk again, so the hook is set at the start of the walk.
   _changed = false;
   _armFrameHook();
-  return WireframeSnapshot(
-    width: _round(size.width),
-    height: _round(size.height),
-    nodes: walk.nodes,
-    truncated: walk.truncated,
-    masks: walk.masks.isEmpty ? null : walk.masks,
+  return WireframeWalk._(walk, _round(size.width), _round(size.height));
+}
+
+/// Walks the tree under [root] in one pass, all slices at once. Returns
+/// null when [root] has no laid out box. Call it after a frame, never
+/// during a build, layout or paint.
+WireframeSnapshot? captureWireframes(
+  Element root, {
+  int maxNodes = 2000,
+  int budgetMs = walkBudgetMs,
+  bool maskDrawings = false,
+}) {
+  final walk = startWireframeWalk(
+    root,
+    maxNodes: maxNodes,
+    budgetMs: budgetMs,
+    maskDrawings: maskDrawings,
   );
+  if (walk == null) return null;
+  while (!walk.step()) {}
+  return walk.finish();
 }
 
 double _devicePixelRatio(Element root) {
@@ -237,6 +338,42 @@ bool _isPlatformView(RenderObject ro) =>
     ro is RenderAndroidView ||
     ro is RenderDarwinPlatformView<DarwinPlatformViewController> ||
     ro is TextureBox;
+
+/// Painters of the framework that draw no user data: progress, dividers,
+/// chevrons, scroll effects, selection handles. They are known by the name
+/// of their class, which is private. In an obfuscated build the names do
+/// not match, and the drawing is a placeholder, which is the safe side.
+const Set<String> _frameworkPainters = {
+  '_AnimatedIconPainter',
+  '_CircularProgressIndicatorPainter',
+  '_RefreshProgressIndicatorPainter',
+  '_LinearProgressIndicatorPainter',
+  '_CupertinoActivityIndicatorPainter',
+  '_CupertinoLinearActivityIndicator',
+  '_CupertinoChevronPainter',
+  '_LeftCupertinoChevronPainter',
+  '_RightCupertinoChevronPainter',
+  '_CupertinoDividerPainter',
+  '_DividerPainter',
+  '_GlowingOverscrollIndicatorPainter',
+  '_StretchEffectPainter',
+  '_TrianglePainter',
+  '_ShadowPainter',
+  '_ShapeBorderPainter',
+  '_DropdownMenuPainter',
+  '_IndicatorPainter',
+  '_InputBorderPainter',
+  '_TextSelectionHandlePainter',
+  '_CupertinoTextSelectionHandlePainter',
+  '_LiveTextIconPainter',
+  '_PlaceholderPainter',
+  'BannerPainter',
+};
+
+bool _isFrameworkPainter(CustomPainter painter) {
+  if (painter is ScrollbarPainter) return true;
+  return _frameworkPainters.contains(painter.runtimeType.toString());
+}
 
 /// The opacity that [ro] applies to itself and its children.
 double _opacityOf(RenderObject ro) {
@@ -467,6 +604,7 @@ class _Item {
     required this.parentTransform,
     required this.hint,
     required this.webView,
+    required this.epoch,
   });
 
   final Element element;
@@ -486,15 +624,28 @@ class _Item {
 
   /// A web view widget is above.
   final bool webView;
+
+  /// The frame epoch of [parentTransform]. After a frame the transform is
+  /// read again.
+  final int epoch;
 }
 
 class _Walk {
-  _Walk(this.root, this.maxNodes, this.budgetUs, this.dpr);
+  _Walk(
+    this.root,
+    this.maxNodes,
+    this.budgetUs,
+    this.sliceUs,
+    this.dpr, {
+    required this.maskDrawings,
+  });
 
   final RenderBox root;
   final int maxNodes;
   final int budgetUs;
+  final int sliceUs;
   final double dpr;
+  final bool maskDrawings;
   final int now = nowMs();
   final List<Wireframe> nodes = [];
 
@@ -503,12 +654,26 @@ class _Walk {
   final List<List<double>> masks = [];
   bool truncated = false;
 
+  /// Drawings drawn again in this walk ([maxVectorPaintsPerWalk]).
+  int vectorPaints = 0;
+
+  /// A drawing waits for the next walk.
+  bool vectorsDeferred = false;
+
+  /// UI isolate time of the slices so far.
+  int _spentUs = 0;
+  final Stopwatch _wall = Stopwatch();
+
+  /// The frame epoch of this slice.
+  int _epoch = _frameEpoch;
+
   /// Elements to visit, last on top. Children go on in reverse, so the
   /// walk is in draw order.
   final List<_Item> _stack = [];
 
-  void run(Element start) {
+  void begin(Element start) {
     final screen = Offset.zero & root.size;
+    _epoch = _frameEpoch;
     _stack.add(
       _Item(
         start,
@@ -519,14 +684,33 @@ class _Walk {
         parentTransform: null,
         hint: null,
         webView: false,
+        epoch: _epoch,
       ),
     );
-    final clock = Stopwatch()..start();
+    _wall.start();
+  }
+
+  /// Runs one slice. True when the walk is done.
+  bool step() {
+    _epoch = _frameEpoch;
+    final slice = Stopwatch()..start();
+    if (!root.attached) _stack.clear();
+    // Each slice visits at least one element, so a walk always ends.
+    var visited = 0;
     while (_stack.isNotEmpty) {
-      if (nodes.length >= maxNodes || clock.elapsedMicroseconds > budgetUs) {
+      final used = _spentUs + slice.elapsedMicroseconds;
+      if (nodes.length >= maxNodes ||
+          used > budgetUs ||
+          _wall.elapsedMilliseconds > walkMaxWallMs) {
         truncated = true;
+        _stack.clear();
         break;
       }
+      if (visited > 0 && slice.elapsedMicroseconds >= sliceUs) {
+        _spentUs = used;
+        return false;
+      }
+      visited++;
       final item = _stack.removeLast();
       try {
         _visit(item);
@@ -535,11 +719,21 @@ class _Walk {
         // the walk does not expect) is left out; the rest is recorded.
       }
     }
+    _spentUs += slice.elapsedMicroseconds;
+    return true;
   }
 
-  Matrix4? _transform(RenderObject ro, RenderObject? parent, Matrix4? t) {
+  Matrix4? _transform(
+    RenderObject ro,
+    RenderObject? parent,
+    Matrix4? t,
+    int epoch,
+  ) {
     if (identical(ro, root)) return Matrix4.identity();
-    if (parent != null && t != null && identical(ro.parent, parent)) {
+    if (parent != null &&
+        t != null &&
+        epoch == _epoch &&
+        identical(ro.parent, parent)) {
       if (!parent.paintsChild(ro)) return null;
       final out = t.clone();
       parent.applyPaintTransform(ro, out);
@@ -551,7 +745,7 @@ class _Walk {
   /// The box of [ro] under [item], or null when it is not on the screen.
   _Geo? _box(RenderObject? ro, _Item item) {
     if (ro is! RenderBox || !ro.attached || !_laidOut(ro)) return null;
-    final t = _transform(ro, item.parentRo, item.parentTransform);
+    final t = _transform(ro, item.parentRo, item.parentTransform, item.epoch);
     if (t == null) return null;
     return _geo(ro, t, item.clip);
   }
@@ -628,6 +822,7 @@ class _Walk {
           parentTransform: next.parentTransform,
           hint: next.hint,
           webView: next.webView,
+          epoch: next.epoch,
         ),
       );
     }
@@ -644,6 +839,7 @@ class _Walk {
     var alpha = item.alpha;
     var parentRo = item.parentRo;
     var parentTransform = item.parentTransform;
+    var epoch = item.epoch;
 
     if (widget is OodlePrivacy) {
       final g = _box(e.renderObject, item);
@@ -685,7 +881,7 @@ class _Walk {
     if (e is RenderObjectElement) {
       final ro = e.renderObject;
       if (!ro.attached) return;
-      final t = _transform(ro, parentRo, parentTransform);
+      final t = _transform(ro, parentRo, parentTransform, epoch);
       if (t == null) return;
       if (ro is RenderBox) {
         if (!_laidOut(ro)) return;
@@ -704,6 +900,7 @@ class _Walk {
       }
       parentRo = ro;
       parentTransform = t;
+      epoch = _epoch;
     }
 
     _children(
@@ -717,6 +914,7 @@ class _Walk {
         parentTransform: parentTransform,
         hint: hint,
         webView: webView,
+        epoch: epoch,
       ),
     );
   }
@@ -753,7 +951,15 @@ class _Walk {
       // input border) draws nothing that the walk can show.
       if (painter != null &&
           !(ro.child != null && ro.preferredSize == Size.zero)) {
-        _vector(g, alpha, privacy, null, painter.paint);
+        if (maskDrawings &&
+            privacy != 'allow' &&
+            !_isFrameworkPainter(painter)) {
+          // A placeholder, as for an image: the drawing can show what the
+          // user wrote or entered.
+          nodes.add(_boxNode(g, _slotOwn, WireframeKind.vector, alpha));
+        } else {
+          _vector(g, alpha, privacy, null, painter.paint);
+        }
       }
       return false;
     }
@@ -1120,6 +1326,11 @@ class _Walk {
       return;
     }
     if (_encoding[ro] == true) return;
+    if (vectorPaints >= maxVectorPaintsPerWalk) {
+      vectorsDeferred = true;
+      return;
+    }
+    vectorPaints++;
     try {
       final recorder = ui.PictureRecorder();
       final canvas = Canvas(recorder);

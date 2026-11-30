@@ -156,6 +156,13 @@ void startVitals() {
   _poll ??= runEvery(nativePollInterval, () => guardFuture(_pollNative()));
 }
 
+/// The app is back in front. The native samples are weighted by the time
+/// since the last poll, and no poll runs in the background. Without this
+/// reset, the first sample after a return counts for all the time away.
+void onVitalsForeground() {
+  if (_started) _lastPollMs = nowMs();
+}
+
 /// The session is not sampled: its vitals would not be sent.
 void stopVitals() {
   if (!_started) return;

@@ -58,6 +58,21 @@ void _drain() {
   guardFuture(errors.drainNativeEvents());
 }
 
+/// The native records (ANRs, hangs) arrive through an async channel
+/// call, after the flush and the outbox write of the way to the
+/// background. So they get a flush and a write of their own when they
+/// arrive. Without it, a record that native code gave up is lost when the
+/// OS ends the app in the background.
+void _drainToBackground() {
+  guardFuture(
+    errors.drainNativeEvents().whenComplete(() {
+      if (_foreground) return;
+      guardVoid(flush);
+      guardVoid(() => persistOutbox(sync: true));
+    }),
+  );
+}
+
 void _startDrain() {
   if (_drainTimer != null) return;
   _drainTimer = runEvery(const Duration(milliseconds: nativeDrainMs), _drain);
@@ -113,7 +128,7 @@ void _toBackground() {
   _foreground = false;
   guardVoid(longtasks.stopLongTaskTracking);
   guardVoid(_stopDrain);
-  guardVoid(_drain);
+  guardVoid(_drainToBackground);
   // The open tap goes into the outbox that is written below.
   guardVoid(releaseHeldTap);
   guardVoid(flushActiveView);

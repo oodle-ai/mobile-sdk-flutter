@@ -3,10 +3,14 @@ import 'dart:io';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:oodle_rum_flutter/src/core/config.dart';
+import 'package:oodle_rum_flutter/src/core/native.dart';
+import 'package:oodle_rum_flutter/src/core/storage.dart';
 import 'package:oodle_rum_flutter/src/core/transport.dart';
 import 'package:oodle_rum_flutter/src/events/lifecycle.dart';
+import 'package:oodle_rum_flutter/src/events/vitals.dart' as vitals;
 import 'package:oodle_rum_flutter/src/rum.dart';
 
+import 'support/fake_core.dart';
 import 'support/rum_harness.dart';
 
 late RumHarness h;
@@ -24,6 +28,44 @@ void main() {
     h = await startRum();
   });
   tearDown(() => h.dispose());
+
+  test('writes an ANR that is drained on the way to the background to the '
+      'outbox', () async {
+    h.collector.status = 0; // Offline: bodies stay in the outbox.
+    OodleRum.startView('a', name: 'A');
+    await h.settle();
+    h.native.pendingEvents = [
+      const NativeEvent(
+        type: 'anr',
+        timestamp: 1767225600000,
+        durationMs: 6000,
+      ),
+    ];
+    onAppLifecycleState(AppLifecycleState.paused);
+    // The drain answers after the outbox write of the way out. The OS can
+    // end the app before the 5 s write of the queue.
+    await settleAsync();
+    await storageIdle();
+    final outbox = File('${h.dir.path}/outbox').readAsStringSync();
+    expect(outbox, contains('Application Not Responding'));
+  });
+
+  test('gives a view that the app left no vitals of the time away', () async {
+    vitals.startVitalsForTest();
+    OodleRum.startView('a', name: 'A');
+    await h.time.advance(100);
+    for (var i = 0; i < 60; i++) {
+      vitals.addFrame(16667);
+    }
+    await h.time.advance(1000);
+    onAppLifecycleState(AppLifecycleState.paused);
+    // Long enough for the session to end while the app is away.
+    await h.time.advance(16 * 60000);
+    onAppLifecycleState(AppLifecycleState.resumed);
+    await h.settle();
+    final closing = viewsOf('A').singleWhere((v) => v['view_is_active'] == 0);
+    expect(closing['refresh_rate_avg'], greaterThan(50));
+  });
 
   test('pairs background and foreground, and goes on with the same '
       'view', () async {

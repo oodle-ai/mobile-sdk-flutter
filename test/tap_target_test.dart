@@ -378,6 +378,41 @@ void main() {
       expect(allowed.label, r'John Smith, balance $4,210');
     });
 
+    testWidgets('does not take a label from a hidden or masked child', (
+      tester,
+    ) async {
+      for (final level in [PrivacyLevel.hidden, PrivacyLevel.mask]) {
+        final root = await pumpApp(
+          tester,
+          ListTile(
+            leading: const Icon(Icons.person),
+            title: OodlePrivacy(
+              level: level,
+              child: const Text('anna@example.com'),
+            ),
+            subtitle: const Text('Account'),
+            onTap: noop,
+          ),
+        );
+        final t = targetAt(tester, root, find.text('Account'))!;
+        expect(t.name, isNot(contains('anna@example.com')));
+        expect(t.label, 'Account');
+        expect(t.private, isFalse);
+      }
+      // An allow child gives its text, as before.
+      final root = await pumpApp(
+        tester,
+        ListTile(
+          title: const OodlePrivacy(
+            level: PrivacyLevel.allow,
+            child: Text('Anna'),
+          ),
+          onTap: noop,
+        ),
+      );
+      expect(targetAt(tester, root, find.text('Anna'))!.label, 'Anna');
+    });
+
     testWidgets('uses the text of the target when nothing masks it', (
       tester,
     ) async {

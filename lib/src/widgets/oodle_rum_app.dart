@@ -31,18 +31,26 @@ class _OodleRumAppState extends State<OodleRumApp> {
   /// the gesture into a pinch, not a tap.
   ({int pointer, TouchPoint point})? _start;
 
+  /// The element that this state gave as the replay root.
+  Element? _root;
+
   @override
   void initState() {
     super.initState();
     guardVoid(() {
       installHeldTap();
-      setReplayRoot(context as Element);
+      final root = _root = context as Element;
+      setReplayRoot(root);
     });
   }
 
   @override
   void dispose() {
-    guardVoid(() => setReplayRoot(null));
+    // When the widget above changes, a new OodleRumApp mounts before this
+    // one goes. The root is then the new element, and must stay: cleared
+    // here, the replay would stop until the app starts again.
+    final root = _root;
+    if (root != null) guardVoid(() => releaseReplayRoot(root));
     super.dispose();
   }
 

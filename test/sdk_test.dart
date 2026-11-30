@@ -182,6 +182,20 @@ void main() {
     expectWireContract();
   });
 
+  test('keeps a consent that the app sets while init() runs', () async {
+    await h.dispose();
+    h = await startRum(init: false);
+    // The app does not wait for init(), and sets the user's stored
+    // choice at once. init() waits for native calls in between.
+    final started = OodleRum.init(fullConfig);
+    OodleRum.setTrackingConsent(TrackingConsent.notGranted);
+    expect(await started, isTrue);
+    expect(OodleRum.getTrackingConsent(), TrackingConsent.notGranted);
+    OodleRum.startView('home', name: 'Home');
+    await h.settle();
+    expect(h.collector.events, isEmpty);
+  });
+
   test(
     'sends nothing when consent is not granted, and all after it is',
     () async {

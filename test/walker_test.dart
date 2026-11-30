@@ -29,10 +29,16 @@ Future<void> pumpApp(WidgetTester tester, Widget home) async {
   );
 }
 
+/// The time budget of a walk is wall time. A test that checks what a walk
+/// gives must not depend on the speed of the machine (a cold JIT, a busy
+/// CI runner), so it walks with this budget. The tests of the budget set
+/// their own.
+const int testBudgetMs = 60000;
+
 WireframeSnapshot capture(
   WidgetTester tester, {
   int maxNodes = 2000,
-  int budgetMs = walkBudgetMs,
+  int budgetMs = testBudgetMs,
 }) => captureWireframes(
   tester.element(find.byKey(rootKey)),
   maxNodes: maxNodes,
@@ -97,6 +103,22 @@ List<RRWebEvent> writeChain(
     }),
   );
   return events;
+}
+
+/// A drawing of the app that can show what the user entered.
+class SignaturePainter extends CustomPainter {
+  const SignaturePainter();
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawLine(
+      Offset.zero,
+      Offset(size.width, size.height),
+      Paint()..strokeWidth = 2,
+    );
+  }
+
+  @override
+  bool shouldRepaint(SignaturePainter oldDelegate) => false;
 }
 
 class Counter extends StatefulWidget {
@@ -538,6 +560,158 @@ void main() {
     );
     final later = await captureWithPictures(tester);
     expect(ofKind(later, WireframeKind.vector).single.img, isNull);
+  });
+
+  testWidgets('a masking replay sends no picture of an app drawing', (
+    tester,
+  ) async {
+    await pumpApp(
+      tester,
+      const Scaffold(
+        body: Column(
+          children: [
+            CustomPaint(size: Size(80, 40), painter: SignaturePainter()),
+            OodlePrivacy(
+              level: PrivacyLevel.allow,
+              child: CustomPaint(
+                size: Size(80, 40),
+                painter: SignaturePainter(),
+              ),
+            ),
+            SizedBox(
+              width: 40,
+              height: 40,
+              child: CircularProgressIndicator(value: 0.6),
+            ),
+            Icon(Icons.favorite),
+          ],
+        ),
+      ),
+    );
+    WireframeSnapshot masked() => captureWireframes(
+      tester.element(find.byKey(rootKey)),
+      budgetMs: testBudgetMs,
+      maskDrawings: true,
+    )!;
+    await tester.runAsync(() async {
+      masked();
+      for (var i = 0; i < 50 && !screenChangedSinceWalk(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+    });
+    final later = masked();
+    final vectors = ofKind(later, WireframeKind.vector).toList();
+    expect(vectors, hasLength(4));
+    // The app's drawing is a placeholder, unless an allow subtree is above.
+    expect(vectors[0].img, isNull);
+    expect(vectors[1].img, startsWith('data:image/png;base64,'));
+    // A framework painter and an icon show no user data.
+    expect(vectors[2].img, startsWith('data:image/png;base64,'));
+    expect(vectors[3].img, startsWith('data:image/png;base64,'));
+    writeChain(
+      'masked-drawings',
+      [later],
+      privacy: const PrivacyOptions(
+        textAndInputPrivacy: TextAndInputPrivacy.maskAll,
+      ),
+    );
+  });
+
+  testWidgets('one walk draws a limited number of drawings', (tester) async {
+    const icons = [
+      Icons.favorite, Icons.home, Icons.star, Icons.lock, Icons.mail,
+      Icons.phone, Icons.map, Icons.alarm, Icons.camera, Icons.cloud,
+      Icons.delete, Icons.edit, //
+    ];
+    await pumpApp(
+      tester,
+      Scaffold(body: Wrap(children: [for (final i in icons) Icon(i)])),
+    );
+    Future<WireframeSnapshot> walkAndWait() async {
+      late WireframeSnapshot s;
+      await tester.runAsync(() async {
+        s = capture(tester);
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+      });
+      return s;
+    }
+
+    int pictures(WireframeSnapshot s) =>
+        ofKind(s, WireframeKind.vector).where((v) => v.img != null).length;
+
+    expect(pictures(await walkAndWait()), 0);
+    // The drawings after the limit wait: the next capture must walk.
+    expect(screenChangedSinceWalk(), isTrue);
+    expect(pictures(await walkAndWait()), maxVectorPaintsPerWalk);
+    final last = await walkAndWait();
+    expect(pictures(last), icons.length);
+  });
+
+  testWidgets('a walk in slices gives the screen as it is after a frame', (
+    tester,
+  ) async {
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+    await pumpApp(
+      tester,
+      Scaffold(
+        body: ListView(
+          controller: controller,
+          children: [
+            for (var i = 0; i < 40; i++)
+              SizedBox(height: 50, child: Text('Row $i')),
+          ],
+        ),
+      ),
+    );
+    final root = tester.element(find.byKey(rootKey));
+    // In one slice or in many, a walk with no frame gives one snapshot.
+    final sliced = startWireframeWalk(
+      root,
+      sliceMs: 0,
+      budgetMs: testBudgetMs,
+    )!;
+    var slices = 1;
+    while (!sliced.step()) {
+      slices++;
+    }
+    expect(slices, greaterThan(10));
+    expect(
+      jsonEncode(sliced.finish()!.toJson()),
+      jsonEncode(capture(tester).toJson()),
+    );
+    // A scroll between two slices: the rows that the walk reads after it
+    // are where the screen shows them.
+    var checked = 0;
+    for (var before = 1; before < slices; before++) {
+      controller.jumpTo(0);
+      await tester.pump();
+      final walk = startWireframeWalk(
+        root,
+        sliceMs: 0,
+        budgetMs: testBudgetMs,
+      )!;
+      var done = false;
+      for (var i = 0; i < before && !done; i++) {
+        done = walk.step();
+      }
+      final readBefore = walk.nodeCount;
+      controller.jumpTo(120);
+      await tester.pump();
+      while (!done) {
+        done = walk.step();
+      }
+      final snapshot = walk.finish()!;
+      final fresh = {for (final n in capture(tester).nodes) n.id: n};
+      for (final n in snapshot.nodes.skip(readBefore)) {
+        if (!(n.tx ?? '').startsWith('Row')) continue;
+        final now = fresh[n.id];
+        if (now == null) continue;
+        checked++;
+        expect(n.y, now.y, reason: '${n.tx} after $before slices');
+      }
+    }
+    expect(checked, greaterThan(0));
   });
 
   testWidgets('a walk stops at the node limit and is truncated', (

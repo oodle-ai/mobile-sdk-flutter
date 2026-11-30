@@ -231,7 +231,13 @@ class _OodleHttpOverrides extends HttpOverrides {
   HttpClient createHttpClient(SecurityContext? context) {
     final HttpClient inner;
     final prev = previous;
-    if (prev == null || _making) {
+    if (_making) {
+      // An earlier override calls `HttpClient()` while it makes its own
+      // client, and wraps the one that it gets. That client must be the
+      // plain one: wrapped here too, each request would be recorded twice.
+      return super.createHttpClient(context);
+    }
+    if (prev == null) {
       inner = super.createHttpClient(context);
     } else {
       _making = true;
@@ -641,6 +647,10 @@ class _TrackedResponse extends Stream<List<int>> implements HttpClientResponse {
   final _Record _record;
   int _bytes = 0;
 
+  /// The body stream can be listened to once. A second listen goes to the
+  /// response itself, so the app gets its StateError as without the SDK.
+  bool _listened = false;
+
   int _size() => _inner.contentLength > 0 ? _inner.contentLength : _bytes;
 
   @override
@@ -650,6 +660,16 @@ class _TrackedResponse extends Stream<List<int>> implements HttpClientResponse {
     void Function()? onDone,
     bool? cancelOnError,
   }) {
+    if (_listened) {
+      // unguarded: the app's second listen. Its StateError reaches the app.
+      return _inner.listen(
+        onData,
+        onError: onError,
+        onDone: onDone,
+        cancelOnError: cancelOnError,
+      );
+    }
+    _listened = true;
     // A synchronous controller passes each event, pause and resume on at
     // once, so the app reads the body as without the SDK. The
     // subscription is a normal one: `asFuture` and handlers that the app
