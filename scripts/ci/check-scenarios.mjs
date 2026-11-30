@@ -20,6 +20,10 @@
 // upload with garbage, the app ran its walk to the end and still ran
 // after it, and neither SDK reported a crash.
 //
+// The scenarios with `sentry` in their name ran the second reference SDK
+// next to Oodle (scripts/ci/scenarios.sh). The same checks apply, with the
+// second reference SDK's reports in place of the first one's.
+//
 // Usage: check-scenarios.mjs --out <collector dir> --platform android|ios
 import fs from 'node:fs';
 import path from 'node:path';
@@ -35,11 +39,14 @@ const OFFLINE_ACTIONS = 3;
 
 const events = readNdjson(path.join(out, 'events.ndjson'));
 const reference = readNdjson(path.join(out, 'reference.ndjson'));
+const sentry = readNdjson(path.join(out, 'sentry-events.ndjson'));
 const scenariosFile = path.join(out, 'scenarios.txt');
 const ran = fs.existsSync(scenariosFile) ? fs.readFileSync(scenariosFile, 'utf8').split('\n').filter(Boolean) : [];
 
 const GARBAGE = 'collector-garbage';
 const DART_ERROR = 'dart-error';
+const isSentryRun = (name) => name.includes('sentry');
+const dartErrorRuns = ran.filter((n) => n.startsWith(DART_ERROR));
 const required = [
   DART_ERROR,
   'native-crash',
@@ -64,28 +71,45 @@ const referenceBodies = (name) =>
     .map((u) => u.body)
     .join('\n');
 
-if (ran.includes(DART_ERROR)) {
-  const session = scenarioSession(DART_ERROR);
-  const errors = events.filter(
-    (e) => e.event_type === 'error' && String(e.exception_message ?? '').includes(DART_ERROR_MESSAGE),
-  );
-  check(errors.length === 1, `scenario ${DART_ERROR}: one report of the Dart error (${errors.length})`);
+/**
+ * The errors that the second reference SDK sent during a scenario run and
+ * the start after it. It can send a crash before the app ends, or at the
+ * next start.
+ */
+const sentryErrors = (name) =>
+  sentry.filter((r) => r.type === 'event' && r.payload && (r.scenario === name || r.scenario === `after-${name}`)).map((r) => r.payload);
+const sentryMessage = (p) => (p.exception?.values ?? []).map((v) => `${v.type}: ${v.value}`).join('\n');
+
+const allDartErrors = events.filter(
+  (e) => e.event_type === 'error' && String(e.exception_message ?? '').includes(DART_ERROR_MESSAGE),
+);
+check(
+  allDartErrors.length === dartErrorRuns.length,
+  `one report of the Dart error for each dart-error run (${allDartErrors.length} for ${dartErrorRuns.length})`,
+);
+for (const name of dartErrorRuns) {
+  const session = scenarioSession(name);
+  const errors = allDartErrors.filter((e) => e.session_id === session);
+  check(errors.length === 1, `scenario ${name}: one report of the Dart error on its session (${errors.length})`);
   const error = errors[0];
-  check(error?.session_id === session, `scenario ${DART_ERROR}: the error is on the session of the scenario`);
-  check(error?.error_is_crash === 0, `scenario ${DART_ERROR}: the error is not a crash (${error?.error_is_crash})`);
-  check(error?.error_handling === 'unhandled', `scenario ${DART_ERROR}: the error is unhandled (${error?.error_handling})`);
-  check(error?.error_source === 'source', `scenario ${DART_ERROR}: the error comes from Dart (${error?.error_source})`);
+  check(error?.error_is_crash === 0, `scenario ${name}: the error is not a crash (${error?.error_is_crash})`);
+  check(error?.error_handling === 'unhandled', `scenario ${name}: the error is unhandled (${error?.error_handling})`);
+  check(error?.error_source === 'source', `scenario ${name}: the error comes from Dart (${error?.error_source})`);
   const crashes = events.filter((e) => e.error_is_crash === 1 && e.session_id === session);
-  check(crashes.length === 0, `scenario ${DART_ERROR}: no crash on its session (${crashes.length})`);
-  const state = fs.readFileSync(path.join(out, `${DART_ERROR}.txt`), 'utf8').trim();
-  check(state === 'app-runs', `scenario ${DART_ERROR}: the app still ran after the error (${state})`);
-  check(
-    referenceBodies(DART_ERROR).includes(DART_ERROR_MESSAGE),
-    `scenario ${DART_ERROR}: the reference SDK also reported the error`,
-  );
+  check(crashes.length === 0, `scenario ${name}: no crash on its session (${crashes.length})`);
+  const state = fs.readFileSync(path.join(out, `${name}.txt`), 'utf8').trim();
+  check(state === 'app-runs', `scenario ${name}: the app still ran after the error (${state})`);
+  if (isSentryRun(name)) {
+    check(
+      sentryErrors(name).some((p) => sentryMessage(p).includes(DART_ERROR_MESSAGE)),
+      `scenario ${name}: the second reference SDK also reported the error`,
+    );
+  } else {
+    check(referenceBodies(name).includes(DART_ERROR_MESSAGE), `scenario ${name}: the reference SDK also reported the error`);
+  }
 }
 
-for (const name of ran.filter((n) => n !== 'offline' && n !== GARBAGE && n !== DART_ERROR)) {
+for (const name of ran.filter((n) => n !== 'offline' && n !== GARBAGE && !n.startsWith(DART_ERROR))) {
   const session = scenarioSession(name);
   if (!session) continue;
   const crashes = events.filter((e) => e.event_type === 'error' && e.error_is_crash === 1 && e.session_id === session);
@@ -98,7 +122,12 @@ for (const name of ran.filter((n) => n !== 'offline' && n !== GARBAGE && n !== D
       `scenario ${name}: the crash has the message of the native exception`,
     );
   }
-  check(/"is_crash"\s*:\s*true/.test(referenceBodies(name)), `scenario ${name}: the reference SDK also reported the crash`);
+  if (isSentryRun(name)) {
+    const fatal = sentryErrors(name).filter((p) => p.level === 'fatal');
+    check(fatal.length > 0, `scenario ${name}: the second reference SDK also reported the crash (${fatal.length})`);
+  } else {
+    check(/"is_crash"\s*:\s*true/.test(referenceBodies(name)), `scenario ${name}: the reference SDK also reported the crash`);
+  }
 }
 
 if (ran.includes('offline')) {

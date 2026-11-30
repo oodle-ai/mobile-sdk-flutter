@@ -8,9 +8,14 @@
 # scenario says, starts it again, and lets it send what it saved. Then
 # check-scenarios.mjs checks what the collector got. The app runs the
 # Oodle SDK and the reference SDK together, so every crash also checks that
-# each SDK still gets the crash when the other one is installed.
+# each SDK still gets the crash when the other one is installed. The Dart
+# error and the native and signal crashes then run again with the second
+# reference SDK next to Oodle (provider both-sentry), in both orders: its
+# handlers and Oodle's must chain both ways too.
 #
 # Usage: scenarios.sh android|ios <collector dir>
+# Environment: SECOND_REFERENCE (on|off, default on): the runs with the
+#   second reference SDK.
 set -euo pipefail
 PLATFORM="${1:?android|ios}"
 OUT="${2:?collector dir}"
@@ -18,6 +23,7 @@ COLLECTOR=http://localhost:4318
 HERE="$(cd "$(dirname "$0")" && pwd)"
 EVENTS="$OUT/events.ndjson"
 REFERENCE="$OUT/reference.ndjson"
+SENTRY="$OUT/sentry-events.ndjson"
 RAN="$OUT/scenarios.txt"
 : > "$RAN"
 # app_pid, start_app, kill_app.
@@ -61,10 +67,12 @@ else
     > "$OUT/scenarios-simulator-log.txt" 2> /dev/null || true' EXIT
 fi
 
-# set_scenario <name> [order] [offline]
+# set_scenario <name> [order] [offline] [provider]
+# Without a provider, the app runs the build's provider (both).
 set_scenario() {
-  local body
-  body=$(printf '{"name":"%s","order":"%s","offline":%s}' "$1" "${2:-oodle-first}" "${3:-false}")
+  local body provider=
+  if [ -n "${4:-}" ]; then provider=$(printf ',"provider":"%s"' "$4"); fi
+  body=$(printf '{"name":"%s","order":"%s","offline":%s%s}' "$1" "${2:-oodle-first}" "${3:-false}" "$provider")
   curl -fsS -X POST "$COLLECTOR/fixture/scenario" -d "$body" > /dev/null
 }
 
@@ -102,19 +110,25 @@ more_crashes_than() { [ "$(count '"error_is_crash":1')" -gt "$1" ]; }
 # the first match can end the first grep with SIGPIPE, and with pipefail
 # a crash that arrived then reads as not arrived.
 reference_crash() { grep -F "\"scenario\":\"$1\"" "$REFERENCE" 2> /dev/null | grep 'is_crash' > /dev/null; }
-# The Dart error of the dart-error scenario (example/lib/scenario.dart).
-dart_error_sent() { [ "$(count 'Fixture Dart error')" -gt 0 ]; }
+# More reports of the Dart error of the dart-error scenarios
+# (example/lib/scenario.dart) than <n>.
+dart_error_sent() { [ "$(count 'Fixture Dart error')" -gt "$1" ]; }
 reference_dart_error() { grep -F "\"scenario\":\"$1\"" "$REFERENCE" 2> /dev/null | grep 'Fixture Dart error' > /dev/null; }
+# The second reference SDK's reports, by the scenario that was set when
+# they arrived (tool/mock-collector.mjs).
+sentry_crash() { grep -F "\"scenario\":\"$1\"" "$SENTRY" 2> /dev/null | grep '"level":"fatal"' > /dev/null; }
+sentry_dart_error() { grep -F "\"scenario\":\"$1\"" "$SENTRY" 2> /dev/null | grep 'Fixture Dart error' > /dev/null; }
 offline_actions_sent() { [ "$(count '"action_name":"Offline action')" -ge 3 ]; }
 walk_done() { [ "$(count "\"action_name\":\"soak:done:$1\"")" -gt 0 ]; }
 
-# crash_run <name> <order> <self|jvm|signal>
+# crash_run <name> <order> <self|jvm|signal> [provider]
 # self: the app ends itself through its own native code (the
-# native-crash scenarios).
+# native-crash scenarios). With provider both-sentry, the reference SDK is
+# the second one.
 crash_run() {
-  local name="$1" order="$2" how="$3" crashes pid
-  echo "--- scenario $name ($order, $how)"
-  set_scenario "$name" "$order"
+  local name="$1" order="$2" how="$3" provider="${4:-}" crashes pid
+  echo "--- scenario $name ($order, $how${provider:+, $provider})"
+  set_scenario "$name" "$order" false "$provider"
   start_app
   wait_for "the app to send scenario:$name" 60 armed "$name"
   pid=$(app_pid | awk '{ print $1 }')
@@ -127,27 +141,43 @@ crash_run() {
   after_crash
   crashes=$(count '"error_is_crash":1')
   # The next start sends the crash. Its uploads are tagged with this name.
-  set_scenario "after-$name" "$order"
+  set_scenario "after-$name" "$order" false "$provider"
   start_app
   wait_for "the Oodle crash report of $name" 60 more_crashes_than "$crashes"
   # check-scenarios.mjs reports a missing reference SDK crash; do not stop here.
   # A new process opens a new connection, and on the CI macOS runners the
   # system proxy lookup for it can take about 30 s, on top of the upload
-  # delay of the reference SDK.
-  wait_for "the reference SDK crash report of $name" 90 reference_crash "after-$name" || true
+  # delay of the reference SDK. The second reference SDK can send the crash
+  # before the app ends, so its check takes both names.
+  if [ "$provider" = both-sentry ]; then
+    wait_for "the second reference SDK crash report of $name" 90 sentry_crash_of "$name" || true
+  else
+    wait_for "the reference SDK crash report of $name" 90 reference_crash "after-$name" || true
+  fi
+  echo "$name" >> "$RAN"
+}
+sentry_crash_of() { sentry_crash "$1" || sentry_crash "after-$1"; }
+
+# dart_error_run <name> [provider]: a Dart error does not end a Flutter
+# app. Both SDKs must report it, without a crash, and the app must run on.
+dart_error_run() {
+  local name="$1" provider="${2:-}" before
+  echo "--- scenario $name${provider:+ ($provider)}"
+  before=$(count 'Fixture Dart error')
+  set_scenario "$name" oodle-first false "$provider"
+  start_app
+  wait_for "the app to send scenario:$name" 60 armed "$name"
+  wait_for "the Oodle report of the Dart error" 60 dart_error_sent "$before"
+  if [ "$provider" = both-sentry ]; then
+    wait_for "the second reference SDK report of the Dart error" 90 sentry_dart_error "$name" || true
+  else
+    wait_for "the reference SDK report of the Dart error" 90 reference_dart_error "$name" || true
+  fi
+  if app_gone; then echo "app-ended" > "$OUT/$name.txt"; else echo "app-runs" > "$OUT/$name.txt"; fi
   echo "$name" >> "$RAN"
 }
 
-# A Dart error does not end a Flutter app. Both SDKs must report it,
-# without a crash, and the app must run on.
-echo "--- scenario dart-error"
-set_scenario dart-error
-start_app
-wait_for "the app to send scenario:dart-error" 60 armed dart-error
-wait_for "the Oodle report of the Dart error" 60 dart_error_sent
-wait_for "the reference SDK report of the Dart error" 90 reference_dart_error dart-error || true
-if app_gone; then echo "app-ended" > "$OUT/dart-error.txt"; else echo "app-runs" > "$OUT/dart-error.txt"; fi
-echo dart-error >> "$RAN"
+dart_error_run dart-error
 
 crash_run native-crash oodle-first self
 crash_run native-crash-reference-first reference-first self
@@ -160,6 +190,16 @@ if [ "$CAN_SIGNAL" = 1 ]; then
   crash_run signal-crash-reference-first reference-first signal
 else
   echo "SKIP signal-crash: adb root is not available on this emulator image"
+fi
+
+if [ "${SECOND_REFERENCE:-on}" = on ]; then
+  dart_error_run dart-error-sentry both-sentry
+  crash_run native-crash-sentry oodle-first self both-sentry
+  crash_run native-crash-sentry-first reference-first self both-sentry
+  if [ "$CAN_SIGNAL" = 1 ]; then
+    crash_run signal-crash-sentry oodle-first signal both-sentry
+    crash_run signal-crash-sentry-first reference-first signal both-sentry
+  fi
 fi
 
 # No network, then the app is killed without a background event, so only

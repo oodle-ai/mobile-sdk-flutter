@@ -136,7 +136,7 @@ void Function() runScenario(Scenario scenario, GoTo go) {
     if (stopped) return;
     telemetry.action('scenario:${scenario.name}', {'order': scenario.order});
 
-    if (scenario.name == 'dart-error') {
+    if (scenario.name.startsWith('dart-error')) {
       // The action above must reach the collector first. A Dart error
       // does not end the app: both SDKs report it, and the app runs on.
       await wait(4000);
