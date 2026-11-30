@@ -39,8 +39,10 @@ on:
 permissions:
   contents: read
 
+# One run for each branch and reference SDK: a run with one reference
+# SDK must not cancel a run with the other. The daily run has no input.
 concurrency:
-  group: compare-${{ github.ref }}
+  group: compare-${{ github.ref }}-${{ inputs.reference || 'daily' }}
   cancel-in-progress: true
 
 env:
