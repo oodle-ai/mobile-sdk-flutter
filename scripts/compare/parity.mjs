@@ -202,9 +202,13 @@ for (const launch of launches) {
   check('custom-actions', 'must', (ev) =>
     tally(ev.filter((e) => e.type === 'action' && e.action_type === 'custom').map((e) => e.name)),
   );
-  check('handled-errors', 'must', (ev) =>
-    tally(ev.filter((e) => e.type === 'error' && e.error_source === 'custom').map((e) => e.name)),
-  );
+  // The first reference SDK's Android plugin sends an error that the app
+  // reports with the source `custom` as the source `source`. A soak walk
+  // has no Dart error that the app does not catch, so its `source`
+  // errors that are not crashes are the handled errors.
+  const handled = (e) =>
+    e.type === 'error' && (e.error_source === 'custom' || (e.sdk === 'reference' && e.error_source === 'source' && !e.is_crash));
+  check('handled-errors', 'must', (ev) => tally(ev.filter(handled).map((e) => e.name)));
   check('crashes', 'must', (ev) => ev.filter((e) => e.type === 'error' && e.is_crash).length);
   const [oodleApi, referenceApi] = per((ev) => tally(ev.filter(isApiRequest).map((e) => path0(e.url))));
   if (haveApiLog) {
