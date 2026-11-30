@@ -2,6 +2,12 @@
 // Compares what Oodle and the reference SDK reported for the same launches of the
 // soak scenario, run with PROVIDER=both (scripts/compare/soak.sh). Both
 // SDKs saw the same app, so where they differ, one of them is wrong.
+// With --reference sentry it compares Oodle with the second reference
+// SDK instead, run with PROVIDER=both-sentry. That SDK has no RUM view or
+// action events: lib.mjs (readSentry) gives its errors, transactions,
+// breadcrumbs and replay segments the same shape. What it does not send
+// in each launch (actions and screens go out only with a later event or
+// in the replay) is an info check, not a must check (SENTRY_LEVELS).
 //
 // Each launch is found in each SDK by the session that holds the action
 // "scenario:<launch name>". The requests of the app are checked against
@@ -18,9 +24,12 @@
 //
 // parity-allowlist.json lists the differences that are known and
 // explained: [{ "check": "views", "platform": "ios", "replay": "on",
-// "reason": "..." }], where platform and replay are optional.
+// "reference": "sentry", "reason": "..." }], where platform, replay and
+// reference are optional. An entry without a reference is for the first
+// reference SDK.
 //
-// Usage: parity.mjs --out <collector dir> --platform android|ios --replay on|off [--strict]
+// Usage: parity.mjs --out <collector dir> --platform android|ios --replay on|off
+//   [--reference reference|sentry] [--strict]
 // Writes <out>/parity.json and <out>/parity.md (and the GitHub step summary).
 import fs from 'node:fs';
 import path from 'node:path';
@@ -35,6 +44,7 @@ import {
   readEvents,
   readLaunches,
   readReplay,
+  readSentry,
   readSpans,
   tally,
   writeReport,
@@ -44,14 +54,36 @@ const out = outDir();
 const platform = opt('platform', 'android');
 const replay = opt('replay', 'on');
 const strict = flag('strict');
+const referenceKind = opt('reference', 'reference');
+if (!['reference', 'sentry'].includes(referenceKind)) throw new Error(`--reference must be reference or sentry, not ${referenceKind}`);
+const second = referenceKind === 'sentry';
+/** The name of the run's reference SDK in the report. */
+const refName = second ? 'the second reference SDK' : 'the reference SDK';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const allowlist = JSON.parse(fs.readFileSync(path.join(here, 'parity-allowlist.json'), 'utf8'));
 
 /** The reason that the allowlist gives for a difference, if it lists it. */
 const allowed = (check) =>
   allowlist.find(
-    (a) => a.check === check && (!a.platform || a.platform === platform) && (!a.replay || a.replay === replay),
+    (a) =>
+      a.check === check &&
+      (a.reference ?? 'reference') === referenceKind &&
+      (!a.platform || a.platform === platform) &&
+      (!a.replay || a.replay === replay),
   )?.reason;
+
+/**
+ * The checks that are info for the second reference SDK. It sends an action, a tap, a screen that replaces another and an HTTP
+ * request only as a breadcrumb, with the next error or transaction or in
+ * the replay. When no event comes after them, it did not send them, and
+ * that does not show that it lost data.
+ */
+const SENTRY_LEVELS = {
+  'walk-done': 'info',
+  'custom-actions': 'info',
+  screens: 'info',
+};
+const levelOf = (check, level) => (second ? (SENTRY_LEVELS[check] ?? level) : level);
 
 const SDKS = ['oodle', 'reference'];
 
@@ -66,14 +98,16 @@ const FORCED_WINDOW_MS = 2000;
 // forced-long-task-ms measure.
 const forcedMs = { oodle: [], reference: [] };
 
-const events = readEvents(out);
-const replaySegments = readReplay(out);
+const events = readEvents(out, referenceKind);
+const replaySegments = readReplay(out, referenceKind);
+const sentry = second ? readSentry(out) : undefined;
 const bySession = Object.fromEntries(SDKS.map((sdk) => [sdk, groupBy(events[sdk], (e) => e.session)]));
 const replayBySession = Object.fromEntries(SDKS.map((sdk) => [sdk, groupBy(replaySegments[sdk], (s) => s.session)]));
 
 // The launches of PROVIDER=both runs. Without launches.ndjson, the
 // launches are the soak scenario actions that either SDK sent.
-const bothLaunches = readLaunches(out).filter((l) => l.provider === 'both');
+const bothProvider = second ? 'both-sentry' : 'both';
+const bothLaunches = readLaunches(out).filter((l) => l.provider === bothProvider);
 const launches = bothLaunches.map((l) => l.name);
 // How each launch ran: which SDK started first (soak.sh ORDER) and the
 // HTTP client of the app (FETCH: package:http, or a dart:io HttpClient).
@@ -107,7 +141,7 @@ if (!launches.length) {
  */
 const results = new Map();
 function compare(check, level, launch, oodle, reference, same = oodle === reference, labels = undefined) {
-  if (!results.has(check)) results.set(check, { level, labels, rows: [] });
+  if (!results.has(check)) results.set(check, { level: levelOf(check, level), labels, rows: [] });
   results.get(check).rows.push({ launch, oodle, reference, same });
 }
 
@@ -117,7 +151,12 @@ const apiRequests = readApiRequests(out);
 const apiByLaunch = groupBy(apiRequests, (r) => r.scenario);
 const haveApiLog = apiRequests.length > 0;
 
-const isApiRequest = (e) => e.type === 'resource' && /:4319\//.test(String(e.url));
+/** The label of the run's reference SDK in a row that names its values. */
+const refLabel = second ? 'second reference' : 'reference';
+
+// The second reference SDK leaves the port out of the URLs that it
+// records, so its requests are found by their path.
+const isApiRequest = (e) => e.type === 'resource' && (/:4319\//.test(String(e.url)) || (e.sdk === 'sentry' && /^([a-z]+:\/\/[^/]+)?\/api\//.test(String(e.url))));
 
 // Oodle's client spans, by their ids (trace id and span id).
 const spans = readSpans(out);
@@ -159,7 +198,7 @@ for (const launch of launches) {
     const sent = apiByLaunch.get(launch) ?? [];
     const truth = tally(sent.map((r) => r.path));
     compare('api-requests', 'must', launch, oodleApi, truth, oodleApi === truth, ['Oodle', 'app API']);
-    compare('api-requests (reference)', 'info', launch, referenceApi, truth, referenceApi === truth, ['reference', 'app API']);
+    compare('api-requests (reference)', 'info', launch, referenceApi, truth, referenceApi === truth, [refLabel, 'app API']);
     // The trace that Oodle records for a request is the one that reached
     // the API, so the RUM resource links to the backend trace.
     const sentTraces = new Set(sent.flatMap((r) => r.traceparents.map((t) => t.split('-')[1])));
@@ -210,12 +249,34 @@ for (const launch of launches) {
       tally(ev.filter((e) => e.type === 'action' && e.action_type === 'tap').map((e) => tapLabel(e.name))),
     );
     compare('taps', 'must', launch, oodleTaps, truth, oodleTaps === truth, ['Oodle', 'CI taps']);
-    compare('taps (reference)', 'info', launch, referenceTaps, truth, referenceTaps === truth, ['reference', 'CI taps']);
+    if (second) {
+      // The second reference SDK names a tap by its widget path. It reads
+      // a text label only when the app lets it send personal data, which
+      // the fixture does not, as is the SDK's default. So only the number
+      // of taps compares.
+      const count = (t) => (t ? t.split(', ').reduce((n, x) => n + Number(/ x(\d+)$/.exec(x)?.[1] ?? 1), 0) : 0);
+      compare('taps (reference)', 'info', launch, count(referenceTaps), count(truth), count(referenceTaps) === count(truth), [
+        `${refLabel} taps`,
+        'CI taps',
+      ]);
+    } else {
+      compare('taps (reference)', 'info', launch, referenceTaps, truth, referenceTaps === truth, [refLabel, 'CI taps']);
+    }
   }
   check('screens', 'must', (ev) => [...new Set(lastViewUpdates(ev).map((v) => v.screen))].sort().join(', '));
   check('views', 'info', (ev) => lastViewUpdates(ev).length);
-  check('views-closed', 'info', (ev) => lastViewUpdates(ev).filter((v) => v.active === false).length);
-  check('long-tasks', 'info', (ev) => ev.filter((e) => e.type === 'long_task').length);
+  if (second) {
+    // ANRs (Android) and app hangs (iOS) of the launch. The walk blocks the
+    // UI isolate for less than either SDK's threshold, so both are usually
+    // 0; a difference shows a false report.
+    check('anr-hangs', 'info', (ev) => ev.filter((e) => e.type === 'error' && (e.error_source === 'anr' || e.error_source === 'app_hang')).length);
+  } else {
+    // The second reference SDK has no view time, no closed views and no
+    // long tasks (it measures slow frames in transactions), so these
+    // checks are for the first reference SDK only.
+    check('views-closed', 'info', (ev) => lastViewUpdates(ev).filter((v) => v.active === false).length);
+    check('long-tasks', 'info', (ev) => ev.filter((e) => e.type === 'long_task').length);
+  }
 
   // The walk blocks the UI isolate for 400 ms just after the action
   // "soak:long-task:<launch>" (example/lib/soak.dart). Each SDK must
@@ -232,10 +293,12 @@ for (const launch of launches) {
     return hit ? 'reported' : 'none';
   });
   compare('forced-long-task', 'must', launch, oodleForced, 'reported', oodleForced === 'reported', ['Oodle', 'expected']);
-  compare('forced-long-task (reference)', 'info', launch, referenceForced, 'reported', referenceForced === 'reported', [
-    'reference',
-    'expected',
-  ]);
+  if (!second) {
+    compare('forced-long-task (reference)', 'info', launch, referenceForced, 'reported', referenceForced === 'reported', [
+      'reference',
+      'expected',
+    ]);
+  }
 
   // Time on each screen, from the last update of each closed view. Equal
   // when within 1 s or 15%. A view that is still open at the end of the
@@ -258,7 +321,7 @@ for (const launch of launches) {
     return Math.abs(a - b) <= Math.max(1000, 0.15 * Math.max(a, b));
   });
   const fmt = (t) => screens.map((s) => `${s} ${Math.round((t[s] ?? 0) / 100) / 10}s`).join(', ');
-  compare('time-spent', 'info', launch, fmt(oodleTime), fmt(referenceTime), close);
+  if (!second) compare('time-spent', 'info', launch, fmt(oodleTime), fmt(referenceTime), close);
 
   const [oodleReplay, referenceReplay] = SDKS.map((sdk) => replayBySession[sdk].get(session[sdk]) ?? []);
   // Each SDK against what the run expects: a replay with a full snapshot
@@ -267,7 +330,9 @@ for (const launch of launches) {
   const has = (segs) => (segs.length === 0 ? 'none' : segs.some((s) => s.full) ? 'full snapshot' : 'no full snapshot');
   const expected = replay === 'on' ? 'full snapshot' : 'none';
   compare('replay', 'must', launch, has(oodleReplay), expected, has(oodleReplay) === expected, ['Oodle', 'expected']);
-  compare('replay (reference)', 'must', launch, has(referenceReplay), expected, has(referenceReplay) === expected, ['reference', 'expected']);
+  // The second reference SDK records a video: a segment with its meta
+  // event counts as a full snapshot.
+  compare('replay (reference)', 'must', launch, has(referenceReplay), expected, has(referenceReplay) === expected, [refLabel, 'expected']);
 }
 
 // A tap that CI could not make (no tap tool, or no element with the
@@ -281,7 +346,19 @@ if (tapsOf.size) {
 }
 // Over the whole run: an event that arrives twice counts twice.
 const dupes = Object.fromEntries(SDKS.map((sdk) => [sdk, events[sdk].length - new Set(events[sdk].map((e) => e.id)).size]));
+// The second reference SDK's rows come from its items: an error or a
+// transaction that the collector stored twice.
+if (second) dupes.reference = sentry.ids.length - new Set(sentry.ids).size;
 compare('no-duplicates', 'must', 'all', dupes.oodle, dupes.reference, dupes.oodle === 0 && dupes.reference === 0);
+if (second) {
+  // A replay segment number that came twice. The second reference SDK on
+  // Android can send segment 0 twice at the start of the app: first a
+  // short one, before the app set its tags, then one with a longer time
+  // range. That is the SDK's own behavior, so it is reported and does not
+  // fail the run.
+  const again = sentry.segmentIds.length - new Set(sentry.segmentIds).size;
+  compare('replay-segments-again (reference)', 'info', 'all', again, 0, again === 0, [`${refLabel} segments stored twice`, 'expected']);
+}
 // The reference SDK opens a session at launch for its `ApplicationLaunch`
 // view. The sign-in of the fixture stops that session, so each launch
 // gives it one more session, with only that view (and its vitals). Oodle
@@ -291,7 +368,10 @@ compare('no-duplicates', 'must', 'all', dupes.oodle, dupes.reference, dupes.oodl
 const LAUNCH_VIEW = 'ApplicationLaunch';
 const launchOnly = (ev) => ev.every((e) => e.type === 'vital' || (e.type === 'view' && e.screen === LAUNCH_VIEW));
 const sessionCount = (sdk) => [...bySession[sdk].values()].filter((ev) => !launchOnly(ev)).length;
-compare('sessions', 'info', 'all', sessionCount('oodle'), sessionCount('reference'));
+// The second reference SDK's sessions are its release health sessions,
+// which its native SDK keeps: a session ends after 30 s in the
+// background, not at a sign-in, so it gives fewer than Oodle.
+compare('sessions', 'info', 'all', sessionCount('oodle'), second ? sentry.sessions.length : sessionCount('reference'));
 // Two SDKs that each add a traceparent give a request two of them, which a
 // backend can reject or read as the wrong trace. Each request must carry
 // at most one.
@@ -325,8 +405,10 @@ if (haveApiLog) {
 const spread = (ms) => (ms.length ? `${Math.round(median(ms))} (${Math.round(Math.min(...ms))}…${Math.round(Math.max(...ms))})` : 'none');
 compare('forced-long-task-ms', 'info', 'all', spread(forcedMs.oodle), spread(forcedMs.reference), true);
 // Replay size is a measure, not a check: cost.mjs compares bytes on the wire.
-const replayKb = (sdk) => Math.round(replaySegments[sdk].reduce((n, s) => n + s.bytes, 0) / 1024);
-if (replay === 'on') compare('replay-kb (decoded)', 'info', 'all', replayKb('oodle'), replayKb('reference'), true);
+// The second reference SDK's replay is a video: its size is the recording
+// and the video, as it sent them.
+const replayKb = (sdk) => Math.round(replaySegments[sdk].reduce((n, s) => n + (s.wire_bytes ?? s.bytes), 0) / 1024);
+if (replay === 'on') compare(second ? 'replay-kb (decoded; video)' : 'replay-kb (decoded)', 'info', 'all', replayKb('oodle'), replayKb('reference'), true);
 
 // The report.
 const summary = [];
@@ -335,7 +417,7 @@ const variants = tally([...variantOf.values()]);
 const tapCount = [...tapsOf.values()].reduce((n, t) => n + t.length, 0);
 const runInfo = [variants, tapsOf.size ? `${tapCount} taps by CI` : ''].filter(Boolean).join('; ');
 const lines = [
-  `## RUM parity: Oodle and the reference SDK (${platform}, replay ${replay}, ${launches.length} launches${runInfo ? `: ${runInfo}` : ''})`,
+  `## RUM parity: Oodle and ${refName} (${platform}, replay ${replay}, ${launches.length} launches${runInfo ? `: ${runInfo}` : ''})`,
   '',
   '| Check | Level | Result | Differs in | Example (Oodle / reference, unless named) |',
   '|---|---|---|---|---|',
@@ -365,7 +447,7 @@ if (!launches.length) {
   lines.push('', 'No soak launches found.');
   console.log('FAIL no soak launches found');
 }
-fs.writeFileSync(path.join(out, 'parity.json'), JSON.stringify({ platform, replay, launches: launches.length, checks: summary }, null, 2));
+fs.writeFileSync(path.join(out, 'parity.json'), JSON.stringify({ platform, replay, reference: referenceKind, launches: launches.length, checks: summary }, null, 2));
 writeReport(out, 'parity.md', lines.join('\n') + '\n');
 if (failed) {
   console.error(`\n${failed} parity check(s) failed`);

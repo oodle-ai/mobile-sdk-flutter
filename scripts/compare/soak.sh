@@ -19,18 +19,21 @@
 #
 # Usage: soak.sh android|ios <collector dir>
 # Environment:
-#   PROVIDER  none|oodle|reference|both (default both)
+#   PROVIDER  none|oodle|reference|both|sentry|both-sentry (default both).
+#             both is Oodle with the first reference SDK, both-sentry Oodle
+#             with the second (example/lib/telemetry/sentry.dart).
 #   REPLAY    on|off (default on)
 #   LAUNCHES  number of launches (default 10)
 #   SEED      seed of the first launch; launch n uses SEED+n (default 1)
 #   STEPS     steps of each walk (default 12)
 #   ROUND     a label for this run, in the scenario names (default 1)
 #   ORDER     oodle-first|reference-first|alternate: which SDK starts first
-#             with PROVIDER=both (default oodle-first). alternate starts
-#             Oodle first on odd launches and the reference SDK first on
-#             even ones: an app can start either one first, and the SDK
-#             that starts second wraps the HTTP client and the error
-#             handlers of the first.
+#             with PROVIDER=both or both-sentry (default oodle-first).
+#             reference-first starts the launch's reference SDK first.
+#             alternate starts Oodle first on odd launches and the
+#             reference SDK first on even ones: an app can start either
+#             one first, and the SDK that starts second wraps the HTTP
+#             client and the error handlers of the first.
 #   FETCH     http|io|alternate: the HTTP client of the app's requests
 #             (default http, package:http; io is a dart:io HttpClient,
 #             example/lib/network.dart). alternate takes http on launches
@@ -43,7 +46,7 @@
 #             (default on)
 #   SDK_SETTINGS  ci|shipped: the upload and log settings of both SDKs
 #             (example/lib/config.dart, default ci)
-#   REFERENCE_DEBUG  1 starts the reference SDK with its debug log, in the device log
+#   REFERENCE_DEBUG  1 starts the reference SDKs with their debug logs, in the device log
 #   LAUNCHES_FILE  where each launch adds its line (default
 #             <collector dir>/launches.ndjson)
 #   SAMPLE_DIR  iOS: samples the app with macOS `sample` during each walk
@@ -121,14 +124,16 @@ sleep_until() {
 TAP_TABS=(Orders Comms More)
 
 # The number of walks of this run that ended and reached the collector,
-# for each SDK that the provider runs. The lowest of them.
+# for each SDK that the provider runs. The lowest of them. The second
+# reference SDK sends the last action of a walk only with a later event
+# or in the replay, so its data cannot tell; FLUSH_WAIT gives it time.
 walks_done() {
   local files=() n min=
   case "$PROVIDER" in
-    oodle) files=("$OUT/events.ndjson") ;;
+    oodle | both-sentry) files=("$OUT/events.ndjson") ;;
     reference) files=("$OUT/reference-events.ndjson") ;;
     both) files=("$OUT/events.ndjson" "$OUT/reference-events.ndjson") ;;
-    none) echo "$LAUNCHES"; return ;;
+    none | sentry) echo "$LAUNCHES"; return ;;
   esac
   for f in "${files[@]}"; do
     n=$(grep -oF "soak:done:soak-$PREFIX-" "$f" 2> /dev/null | wc -l | tr -d ' ')
@@ -213,6 +218,12 @@ done
 # send did not finish. Its scenario is not a soak walk.
 set_scenario "flush-$PREFIX" "$SEED"
 start_app
+# The second reference SDK sends what it saved on disk at start, and
+# walks_done() cannot see when it is done: the flush start runs at least
+# this long with it.
+case "$PROVIDER" in
+  sentry | both-sentry) sleep "${FLUSH_WAIT:-20}" ;;
+esac
 for _ in $(seq 1 90); do
   [ "$(walks_done)" -ge "$LAUNCHES" ] && break
   sleep 1

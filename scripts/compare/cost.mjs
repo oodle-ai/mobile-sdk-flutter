@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Reports what each SDK costs the app, from the soak runs of cost.sh:
-// each provider (none, oodle, reference) walked the same steps in each
-// round, on the same device. The report gives, per launch:
+// each provider (none, oodle, and a reference SDK: reference or sentry)
+// walked the same steps in each round, on the same device. The report
+// gives one row per provider, per launch:
 //   - CPU time (all threads, the main thread, the Flutter UI thread), memory,
 //     start time and janky frames of the app process
 //   - bytes on the wire and requests of the SDK: events, replay and
@@ -14,7 +15,9 @@
 // rounds, so a reader can see the noise.
 //
 // Oodle sends events and replay in one body. Its bytes on the wire are
-// split between them in proportion to the size of each section.
+// split between them in proportion to the size of each section. The
+// second reference SDK (sentry) sends envelopes; the bytes of an envelope
+// are split the same way between its replay items and the others.
 //
 // Usage: cost.mjs --out <collector dir> --platform android|ios
 // Writes <out>/cost.json and <out>/cost.md (and the GitHub step summary).
@@ -26,8 +29,9 @@ import { groupBy, median, percentile, readLaunchTimes, readLaunches, readRequest
 const out = outDir();
 const platform = opt('platform', 'android');
 const times = readLaunchTimes(out);
+// The parity launches (both SDKs in one app) are not cost launches.
 const launches = readLaunches(out)
-  .filter((l) => l.provider !== 'both')
+  .filter((l) => l.provider !== 'both' && l.provider !== 'both-sentry')
   .map((l) => ({ ...l, ...times.get(l.name) }));
 const requests = readRequests(out);
 
@@ -40,6 +44,13 @@ const mean = (values) => {
 function wireBytes(r) {
   if (r.kind === 'traces') return { events: 0, replay: 0, spans: r.raw_bytes };
   if (r.sdk === 'reference') return r.kind === 'replay' ? { events: 0, replay: r.raw_bytes, spans: 0 } : { events: r.raw_bytes, replay: 0, spans: 0 };
+  if (r.sdk === 'sentry') {
+    const items = r.items ?? {};
+    const total = Object.values(items).reduce((a, b) => a + b, 0) || 1;
+    const replayItems = ['replay_event', 'replay_recording', 'replay_video'].reduce((a, k) => a + (items[k] ?? 0), 0);
+    const replay = Math.round((r.raw_bytes * replayItems) / total);
+    return { events: r.raw_bytes - replay, replay, spans: 0 };
+  }
   const s = r.sections ?? {};
   const total = Object.values(s).reduce((a, b) => a + b, 0) || 1;
   const replay = Math.round((r.raw_bytes * (s.replay ?? 0)) / total);
@@ -175,7 +186,7 @@ function framesResetSummary() {
 }
 const framesReset = platform === 'android' ? framesResetSummary() : null;
 
-const ORDER = ['none', 'oodle', 'reference'];
+const ORDER = ['none', 'oodle', 'reference', 'sentry'];
 rows.sort((a, b) => a.replay.localeCompare(b.replay) || ORDER.indexOf(a.provider) - ORDER.indexOf(b.provider));
 
 const num = (v, digits = 0) => (v === null || v === undefined ? '–' : Number(v).toFixed(digits));
@@ -193,6 +204,10 @@ const withDelta = (row, field, digits = 0) => {
   return `${num(row[field], digits)} (${signed(d.median, digits)}${range})`;
 };
 const sdkName = (r) => (r.provider === 'none' ? 'none (baseline)' : r.provider);
+// The reference SDKs that the run measured, for the title.
+const refs = [...new Set(launches.map((l) => l.provider))].filter((p) => p !== 'none' && p !== 'oodle');
+const refTitle =
+  refs.length === 1 && refs[0] === 'sentry' ? 'the second reference SDK' : refs.includes('sentry') ? 'the reference SDKs' : 'the reference SDK';
 const settings = [...new Set(launches.map((l) => l.settings ?? 'ci'))].join(', ');
 // launches.ndjson is in the order of the runs, so it gives the order of
 // the SDKs in each round (cost.sh turns it each round).
@@ -201,7 +216,7 @@ const roundOrder = [...groupBy(launches, (l) => l.round).entries()]
   .join('; ');
 
 const lines = [
-  `## RUM cost: Oodle and the reference SDK (${platform})`,
+  `## RUM cost: Oodle and ${refTitle} (${platform})`,
   '',
   `Per launch: the median over rounds of the mean over the launches of a round (for the start times, of the median: one slow or fast start does not move it). In brackets: the difference from the launches with no SDK (the median over rounds; then the lowest…highest round). For no SDK, in brackets: its lowest…highest round, the noise of the device. SDK settings: ${settings || '–'}. Order of the SDKs in each round: ${roundOrder || '–'}.`,
   '',
@@ -228,8 +243,8 @@ lines.push(
   '- **Dart to ready ms**: from the app\'s read of its scenario (the Dart code runs) to its call after the SDKs and the first view started, by the clock of the mock collector. It includes one request to the collector and the first frame, the same for each SDK. cost.json also has the time from the launch to each of the two (`dart_start_ms`, `ready_ms`).',
   '- **UI thread ms**: the Flutter UI thread. It is empty when the engine runs Dart on the main thread (the default of recent Flutter versions): then **Main thread ms** has the Dart work.',
   '- **First frame ms** (Android): the system\'s time to the first frame of the activity. That is before the Dart code runs, so it does not include the start of the SDKs.',
-  '- **Requests** and **Events KB** leave out client spans, which have their own columns. The reference SDK sends no spans to the collector.',
-  '- **Lag**: from the time of each event to its arrival at the collector. For a view update it is the time of the update; the reference SDK gives a view the time of its start, so the collector adds its time spent.',
+  '- **Requests** and **Events KB** leave out client spans, which have their own columns. The reference SDKs send no spans to the collector. The second reference SDK (sentry) sends its transactions and HTTP spans in its envelopes: they are in its Events KB.',
+  '- **Lag**: from the time of each event to its arrival at the collector. For a view update it is the time of the update; the reference SDK gives a view the time of its start, so the collector adds its time spent. For the second reference SDK it is the time of each error, transaction (its end) and session update; it has no replay lag.',
 );
 for (const r of rows) {
   const lost = Object.entries(r.missing ?? {}).filter(([, n]) => n > 0);

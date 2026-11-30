@@ -66,16 +66,171 @@ export function fromReference(e) {
   };
 }
 
-/** The events of each SDK, in the shape above. */
-export function readEvents(out) {
+// The second reference SDK (example/lib/telemetry/sentry.dart) keeps
+// these names in the tags of its events and replay segments.
+const LAUNCH_TAG = 'fixture.scenario';
+const PROCESS_TAG = 'fixture.process';
+
+/** Milliseconds from an ISO time or from seconds. */
+const toMs = (t) => (typeof t === 'number' ? t * 1000 : typeof t === 'string' ? Date.parse(t) : undefined);
+
+/**
+ * The data of the second reference SDK, in the shape of the events
+ * above, read from sentry-events.ndjson and sentry-replay.ndjson.
+ *
+ * The SDK has no RUM session in its events, so `session` is the process
+ * of the app: the adapter tags each event and replay segment with an id
+ * of its process, before the app runs. The launch of a process is the
+ * launch tag (the adapter sets it from the action `scenario:<launch>`)
+ * of any of its rows. A process with no such row, because it sent nothing
+ * after the action, takes the scenario of its first row at the mock
+ * collector. Each process gives one `scenario:<launch>` action, so
+ * parity.mjs finds the launch as it does in the other SDKs.
+ *
+ * The SDK sends actions, taps, screens (a route that replaces another
+ * gives only a breadcrumb, not a transaction) and HTTP requests as
+ * breadcrumbs. They reach
+ * the server with the next error or transaction, and in the replay
+ * recording. The rows here are the breadcrumbs of all of them, each once.
+ */
+export function readSentry(out) {
+  const items = readNdjson(path.join(out, 'sentry-events.ndjson'));
+  const segments = readNdjson(path.join(out, 'sentry-replay.ndjson'));
+  const tagsOf = (r) => r.payload?.tags ?? r.tags ?? {};
+  // The launch of each process.
+  const launchOf = new Map();
+  const firstSeen = new Map();
+  for (const r of [...items, ...segments].sort((a, b) => a.received_ms - b.received_ms)) {
+    const tags = tagsOf(r);
+    const proc = tags[PROCESS_TAG];
+    if (!proc) continue;
+    if (tags[LAUNCH_TAG]) launchOf.set(proc, tags[LAUNCH_TAG]);
+    if (!firstSeen.has(proc)) firstSeen.set(proc, r.scenario);
+  }
+  for (const [proc, scenario] of firstSeen) if (!launchOf.has(proc)) launchOf.set(proc, scenario);
+
+  const events = [];
+  // Breadcrumbs of each process: the same breadcrumb comes with each
+  // later event, and again in the replay.
+  const crumbs = new Map();
+  const addCrumb = (proc, b, source) => {
+    if (!proc || !b) return;
+    // The replay names a tap ui.tap; an event names it ui.click.
+    const category = b.category === 'ui.tap' ? 'ui.click' : b.category;
+    if (!crumbs.has(proc)) crumbs.set(proc, []);
+    crumbs.get(proc).push({ ...b, category, ts: toMs(b.timestamp), source });
+  };
+  const httpSpans = new Map();
+  for (const r of items) {
+    const p = r.payload;
+    const proc = tagsOf(r)[PROCESS_TAG];
+    if (r.type === 'transaction' && p) {
+      // A transaction of a pushed route carries the navigation breadcrumb
+      // of the push, so the screens come from the breadcrumbs only.
+      for (const b of p.breadcrumbs ?? []) addCrumb(proc, b, 'event');
+      continue;
+    }
+    if (r.type !== 'event' || !p) continue;
+    for (const b of p.breadcrumbs ?? []) addCrumb(proc, b, 'event');
+    const ex = p.exception?.values?.at(-1) ?? {};
+    const mechanism = ex.mechanism ?? {};
+    const native = !String(p.sdk?.name ?? r.sdk ?? '').includes('dart');
+    const anr = /anr|appexitinfo/i.test(mechanism.type ?? '') || ex.type === 'ApplicationNotResponding';
+    const hang = /app.?hang/i.test(`${mechanism.type ?? ''} ${ex.type ?? ''}`);
+    const crash = native && !anr && !hang && (p.level === 'fatal' || mechanism.handled === false);
+    events.push({
+      sdk: 'sentry',
+      id: p.event_id,
+      type: 'error',
+      session: proc,
+      name: ex.value ?? p.message?.formatted ?? p.message,
+      error_source: anr ? 'anr' : hang ? 'app_hang' : native ? 'native' : mechanism.handled === false ? 'source' : 'custom',
+      is_crash: crash,
+      ts: toMs(p.timestamp),
+    });
+  }
+  for (const s of segments) {
+    const proc = s.tags?.[PROCESS_TAG];
+    for (const b of s.breadcrumbs ?? []) addCrumb(proc, b, 'replay');
+    for (const sp of s.spans ?? []) {
+      if (sp.op !== 'resource.http') continue;
+      if (!httpSpans.has(proc)) httpSpans.set(proc, []);
+      httpSpans.get(proc).push(sp);
+    }
+  }
+  for (const [proc, list] of crumbs) {
+    list.sort((a, b) => (a.ts ?? 0) - (b.ts ?? 0));
+    // One breadcrumb as two sources give it: the same kind and target
+    // within 5 ms. The replay can round the time.
+    const key = (b) => `${b.category}|${b.category === 'ui.click' ? '' : (b.message ?? '')}|${b.data?.to ?? ''}|${b.data?.url ?? ''}`;
+    const kept = [];
+    for (const b of list) {
+      const k = key(b);
+      if (kept.some((x) => x.k === k && Math.abs((x.ts ?? 0) - (b.ts ?? 0)) <= 5)) continue;
+      kept.push({ ...b, k });
+    }
+    let n = 0;
+    for (const b of kept) {
+      const base = { sdk: 'sentry', id: `${proc}:crumb:${n++}`, session: proc, ts: b.ts };
+      if (b.category === 'action') {
+        // The launch action comes from the tags below, once per process.
+        if (!String(b.message).startsWith('scenario:')) events.push({ ...base, type: 'action', action_type: 'custom', name: b.message });
+      } else if (b.category === 'ui.click') {
+        events.push({ ...base, type: 'action', action_type: 'tap', name: b.data?.label ?? b.data?.['view.id'] ?? b.message ?? '' });
+      } else if (b.category === 'navigation' && b.data?.to) {
+        events.push({ ...base, type: 'view', view: `${proc}:${n}`, screen: b.data.to, active: false });
+      } else if (b.category === 'http' && b.data?.url) {
+        events.push({ ...base, type: 'resource', url: b.data.url, source: 'breadcrumb' });
+      }
+    }
+  }
+  // The replay's network spans have each request of a recorded session;
+  // the breadcrumbs have those before the last event. Each path counts
+  // with the higher of the two numbers.
+  for (const [proc, spans] of httpSpans) {
+    const fromCrumbs = events.filter((e) => e.session === proc && e.type === 'resource');
+    const count = (list, url) => list.filter((x) => pathOf(x) === url).length;
+    const pathOf = (x) => String(x.url ?? x.description).replace(/^[a-z]+:\/\/[^/]+/, '').replace(/\?.*$/, '');
+    for (const url of new Set(spans.map(pathOf))) {
+      for (let i = count(fromCrumbs, url); i < count(spans, url); i++) {
+        events.push({ sdk: 'sentry', id: `${proc}:span:${url}:${i}`, type: 'resource', session: proc, url, source: 'replay' });
+      }
+    }
+  }
+  for (const [proc, launch] of launchOf) {
+    events.push({ sdk: 'sentry', id: `${proc}:launch`, type: 'action', action_type: 'custom', name: `scenario:${launch}`, session: proc });
+  }
+  return {
+    events,
+    replay: segments.map((s) => ({
+      session: s.tags?.[PROCESS_TAG],
+      bytes: s.decoded_bytes ?? 0,
+      wire_bytes: (s.compressed_bytes ?? 0) + (s.video_bytes ?? 0),
+      full: Boolean(s.has_meta || s.has_full_snapshot),
+    })),
+    // The ids of the errors and transactions, and of the replay segments,
+    // that the SDK sent, to count duplicates.
+    ids: items.filter((r) => r.type === 'event' || r.type === 'transaction').map((r) => r.event_id),
+    segmentIds: segments.map((s) => `${s.replay_id}:${s.segment_id}`),
+    // The release health sessions: each with its first row.
+    sessions: [...groupBy(items.filter((r) => r.type === 'session' && r.payload?.sid), (r) => r.payload.sid).values()].map((rows) => rows[0]),
+  };
+}
+
+/**
+ * The events of Oodle and of the reference SDK of the run (`reference`:
+ * the first, or `sentry`, the second), in the shape above.
+ */
+export function readEvents(out, reference = 'reference') {
   return {
     oodle: readNdjson(path.join(out, 'events.ndjson')).map(fromOodle),
-    reference: readNdjson(path.join(out, 'reference-events.ndjson')).map(fromReference),
+    reference:
+      reference === 'sentry' ? readSentry(out).events : readNdjson(path.join(out, 'reference-events.ndjson')).map(fromReference),
   };
 }
 
 /** Replay segments of each SDK: { session, bytes, full } per segment. */
-export function readReplay(out) {
+export function readReplay(out, kind = 'reference') {
   const oodle = [];
   const dir = path.join(out, 'replay');
   if (fs.existsSync(dir)) {
@@ -87,11 +242,14 @@ export function readReplay(out) {
       }
     }
   }
-  const reference = readNdjson(path.join(out, 'reference-replay.ndjson')).map((s) => ({
-    session: s.session_id,
-    bytes: s.decoded_bytes,
-    full: s.has_full_snapshot,
-  }));
+  const reference =
+    kind === 'sentry'
+      ? readSentry(out).replay
+      : readNdjson(path.join(out, 'reference-replay.ndjson')).map((s) => ({
+          session: s.session_id,
+          bytes: s.decoded_bytes,
+          full: s.has_full_snapshot,
+        }));
   return { oodle, reference };
 }
 

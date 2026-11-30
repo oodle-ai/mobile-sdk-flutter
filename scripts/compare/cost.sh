@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Measures what each SDK costs the Fieldwork example: soak.sh runs with no
-# SDK, with Oodle and with the reference SDK, in turn, ROUNDS times, on the same
-# device and with the same walks. Taking turns spreads the noise of the
-# CI machine over all three. The order turns each round (none, oodle,
-# reference; then oodle, reference, none; ...), so no SDK always runs
-# first in a round, on a device that changes speed as it warms up or
-# after the work of the SDK before. Then cost.mjs writes the report.
+# Measures what each SDK costs the Fieldwork example: soak.sh runs with
+# each provider of PROVIDERS (no SDK, Oodle and one reference SDK, by
+# default), in turn, ROUNDS times, on the same device and with the same
+# walks. Taking turns spreads the noise of the CI machine over all of
+# them. The order turns each round (none, oodle, reference; then oodle,
+# reference, none; ...), so no SDK always runs first in a round, on a
+# device that changes speed as it warms up or after the work of the SDK
+# before. Then cost.mjs writes the report, with one row per provider.
 #
 # The mock collector must run, and the app must be installed. Every
 # provider runs the same build, so both SDKs are linked in each launch;
@@ -17,9 +18,11 @@
 #
 # Usage: cost.sh android|ios <collector dir>
 # Environment: REPLAY (on|off, default on), ROUNDS (default 6: a multiple
-#   of the three providers, so each runs in each place of a round as often),
-#   LAUNCHES per provider and round (default 10, as soak.sh), STEPS (default 12),
-#   PROVIDERS (default "none oodle reference"), SDK_SETTINGS (default shipped),
+#   of the number of providers, so each runs in each place of a round as
+#   often), LAUNCHES per provider and round (default 10, as soak.sh), STEPS
+#   (default 12), PROVIDERS (default "none oodle reference"; "none oodle
+#   sentry" measures the second reference SDK; scripts/compare/run.sh sets
+#   it from REFERENCE), SDK_SETTINGS (default shipped),
 #   PROFILE (iOS, on|off, default on): after the rounds, PROFILE_LAUNCHES
 #   (default 2) more launches of each provider with macOS `sample` on the
 #   app, in <collector dir>/profile. ui-thread-profile.mjs adds what runs
@@ -33,6 +36,9 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 export SDK_SETTINGS="${SDK_SETTINGS:-shipped}"
 
 read -r -a providers <<< "$PROVIDERS"
+if [ $((ROUNDS % ${#providers[@]})) -ne 0 ]; then
+  echo "ROUNDS ($ROUNDS) is not a multiple of the ${#providers[@]} providers: some run first more often" >&2
+fi
 for round in $(seq 1 "$ROUNDS"); do
   for k in $(seq 0 $((${#providers[@]} - 1))); do
     provider=${providers[$(((round - 1 + k) % ${#providers[@]}))]}

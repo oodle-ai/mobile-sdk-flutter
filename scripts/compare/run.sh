@@ -1,17 +1,21 @@
 #!/usr/bin/env bash
-# Compares Oodle with the reference SDK on the Fieldwork example, on the running
-# Android emulator or a booted iOS simulator:
-#   1. parity: PARITY_LAUNCHES soak launches with both SDKs, with each
-#      start order and each HTTP client of the app (package:http and a
-#      dart:io HttpClient), then parity.mjs. Its result is the
-#      result of this script.
+# Compares Oodle with a reference SDK on the Fieldwork example, on the
+# running Android emulator or a booted iOS simulator. REFERENCE chooses it:
+# `reference` (the default) is the first reference SDK, `sentry` the
+# second (example/lib/telemetry/sentry.dart).
+#   1. parity: PARITY_LAUNCHES soak launches with Oodle and the reference
+#      SDK in one app (PROVIDER both or both-sentry), with each start order
+#      and each HTTP client of the app (package:http and a dart:io
+#      HttpClient), then parity.mjs. Its result is the result of this
+#      script.
 #   2. cost: cost.sh (no SDK, Oodle, the reference SDK in turn), then cost.mjs.
 # Each part has its own mock collector and output folder, so the data of
 # one does not mix with the other. The example must be built with this
 # branch (scripts/ci/build-example.sh), as CI builds it.
 #
 # Usage: run.sh android|ios <apk or .app> <output dir>
-# Environment: REPLAY (on|off, default on), PARITY_LAUNCHES (default 20),
+# Environment: REFERENCE (reference|sentry, default reference), REPLAY
+#   (on|off, default on), PARITY_LAUNCHES (default 20),
 #   SKIP_PARITY=1 or SKIP_COST=1 to run one part, SIMULATOR (iOS), and
 #   the variables of soak.sh and cost.sh.
 set -euo pipefail
@@ -19,6 +23,13 @@ PLATFORM="${1:?android|ios}"
 APP="${2:?apk or .app}"
 OUT="$(mkdir -p "${3:?output dir}" && cd "$3" && pwd)"
 REPLAY="${REPLAY:-on}"
+REFERENCE="${REFERENCE:-reference}"
+case "$REFERENCE" in
+  reference) BOTH=both ;;
+  sentry) BOTH=both-sentry ;;
+  *) echo "REFERENCE must be reference or sentry, not $REFERENCE" >&2; exit 2 ;;
+esac
+export PROVIDERS="${PROVIDERS:-none oodle $REFERENCE}"
 PARITY_LAUNCHES="${PARITY_LAUNCHES:-20}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
@@ -66,9 +77,9 @@ kill_app
 status=0
 if [ "${SKIP_PARITY:-0}" != 1 ]; then
   start_collector "$OUT/parity"
-  PROVIDER=both ORDER=alternate FETCH=alternate LAUNCHES="$PARITY_LAUNCHES" bash "$HERE/soak.sh" "$PLATFORM" "$OUT/parity"
+  PROVIDER="$BOTH" ORDER=alternate FETCH=alternate LAUNCHES="$PARITY_LAUNCHES" bash "$HERE/soak.sh" "$PLATFORM" "$OUT/parity"
   stop_collector
-  node "$HERE/parity.mjs" --out "$OUT/parity" --platform "$PLATFORM" --replay "$REPLAY" || status=1
+  node "$HERE/parity.mjs" --out "$OUT/parity" --platform "$PLATFORM" --replay "$REPLAY" --reference "$REFERENCE" || status=1
 fi
 if [ "${SKIP_COST:-0}" != 1 ]; then
   start_collector "$OUT/cost"
