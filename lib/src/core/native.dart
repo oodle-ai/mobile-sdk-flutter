@@ -61,7 +61,7 @@ class DeviceInfo {
   final String brand;
   final String model;
 
-  /// `Android` or `iOS`.
+  /// `Android`, `iOS` or `iPadOS`.
   final String osName;
   final String osVersion;
   final String appVersion;

@@ -1,0 +1,139 @@
+name: Compare with the reference SDK
+
+# Runs the Fieldwork example with the Oodle SDK and the reference SDK on an
+# emulator and a simulator, with and without session replay
+# (scripts/compare/run.sh):
+#   parity  both SDKs on the same launches; where their data differs,
+#           one of them is wrong. A difference fails the job, unless
+#           scripts/compare/parity-allowlist.json explains it.
+#   cost    no SDK, Oodle and the reference SDK in turn on the same walks: CPU,
+#           memory, start time, frames, bytes and requests of each.
+# Each job writes its reports to the job summary and keeps the collector
+# data as an artifact. It takes longer than CI, so it runs each day and
+# on request, not on each pull request.
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+    inputs:
+      parity_launches:
+        description: Launches with both SDKs, for parity
+        default: '20'
+      cost_rounds:
+        description: Rounds of no SDK, Oodle and the reference SDK, for cost (a multiple of 3, so each SDK runs first as often)
+        default: '6'
+      cost_launches:
+        description: Launches for each SDK in a round
+        default: '5'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: compare-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PARITY_LAUNCHES: ${{ inputs.parity_launches || '20' }}
+  ROUNDS: ${{ inputs.cost_rounds || '6' }}
+  LAUNCHES: ${{ inputs.cost_launches || '5' }}
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        replay: ['on', 'off']
+    env:
+      REPLAY: ${{ matrix.replay }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          cache: true
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: zulu
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - name: Build release APK
+        run: scripts/ci/build-example.sh android both
+      # As in ci.yml: the build fills most of the disk.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          rm -rf example/build/app/intermediates example/android/build ~/.gradle/caches/build-cache-*
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Compare on the emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 31
+          arch: x86_64
+          target: google_apis
+          cores: 4
+          ram-size: 4096M
+          disk-size: 4096M
+          disable-animations: true
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          script: bash scripts/compare/run.sh android "${{ env.APP_PATH }}" "${{ runner.temp }}/compare"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: compare-android-replay-${{ matrix.replay }}
+          path: ${{ runner.temp }}/compare
+
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        replay: ['on', 'off']
+    env:
+      REPLAY: ${{ matrix.replay }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          cache: true
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      # Flutter builds only debug apps for the simulator, so the Dart code
+      # runs in JIT mode: cost.md says so next to the iOS numbers.
+      - name: Build for the simulator
+        run: scripts/ci/build-example.sh ios both
+      - name: Boot a simulator
+        run: |
+          DEVICE=$(xcrun simctl list devices available -j |
+            python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for r in d.values() for x in r if x['name'].startswith('iPhone')))")
+          xcrun simctl boot "$DEVICE"
+          xcrun simctl bootstatus "$DEVICE" -b
+          echo "SIMULATOR=$DEVICE" >> "$GITHUB_ENV"
+      # Real taps in the simulator (tap_label in scripts/ci/device.sh):
+      # simctl has no tap. parity.mjs fails when a tap was not made.
+      - name: Install AXe
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: |
+          brew install cameroncooke/axe/axe
+          command -v axe
+      - name: Compare on the simulator
+        run: bash scripts/compare/run.sh ios "$APP_PATH" "$RUNNER_TEMP/compare"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: compare-ios-replay-${{ matrix.replay }}
+          path: ${{ runner.temp }}/compare

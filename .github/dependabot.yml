@@ -1,0 +1,43 @@
+version: 2
+updates:
+  # The workflow actions are pinned to commit SHAs; Dependabot moves the
+  # pins to new releases, in one pull request.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ['*']
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+  - package-ecosystem: pub
+    directories: [/, /example]
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      dev-dependencies:
+        dependency-type: development
+    ignore:
+      # The example runs exact versions of the reference SDK: a new
+      # version changes what the comparison runs measure, so it changes
+      # only on purpose, with a look at the parity and cost reports.
+      - dependency-name: datadog_flutter_plugin
+      - dependency-name: datadog_tracking_http_client
+      - dependency-name: datadog_session_replay
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+  # The replay check's rrweb is pinned to the version of the Oodle replay
+  # player (tool/package.json), so it changes only together with the player.
+  - package-ecosystem: npm
+    directory: /tool
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: rrweb
+      - dependency-name: rrweb-snapshot
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
