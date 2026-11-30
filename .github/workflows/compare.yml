@@ -1,8 +1,13 @@
 name: Compare with the reference SDK
 
-# Runs the Fieldwork example with the Oodle SDK and the reference SDK on an
+# Runs the Fieldwork example with the Oodle SDK and a reference SDK on an
 # emulator and a simulator, with and without session replay
-# (scripts/compare/run.sh):
+# (scripts/compare/run.sh). The reference SDK is the first one
+# (`reference`) or the second one (`sentry`,
+# example/lib/telemetry/sentry.dart). The daily run compares with the
+# first one with and without replay, and with the second one with replay
+# only, so it adds one job per platform. A run on request compares with
+# the one that the input chooses, with and without replay.
 #   parity  both SDKs on the same launches; where their data differs,
 #           one of them is wrong. A difference fails the job, unless
 #           scripts/compare/parity-allowlist.json explains it.
@@ -16,6 +21,11 @@ on:
     - cron: '0 3 * * *'
   workflow_dispatch:
     inputs:
+      reference:
+        description: The reference SDK to compare with (sentry is the second reference SDK)
+        type: choice
+        options: [reference, sentry]
+        default: reference
       parity_launches:
         description: Launches with both SDKs, for parity
         default: '20'
@@ -45,9 +55,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        replay: ['on', 'off']
+        # On request: the chosen reference SDK, with and without replay.
+        # Each day: the first one with and without replay, and the second
+        # one with replay. format() writes a brace as {{ or }}.
+        include: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('[{{"reference":"{0}","replay":"on"}},{{"reference":"{0}","replay":"off"}}]', inputs.reference) || '[{"reference":"reference","replay":"on"},{"reference":"reference","replay":"off"},{"reference":"sentry","replay":"on"}]') }}
     env:
       REPLAY: ${{ matrix.replay }}
+      REFERENCE: ${{ matrix.reference }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
@@ -90,7 +104,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: compare-android-replay-${{ matrix.replay }}
+          name: compare-android-${{ matrix.reference }}-replay-${{ matrix.replay }}
           path: ${{ runner.temp }}/compare
 
   ios:
@@ -99,9 +113,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        replay: ['on', 'off']
+        # On request: the chosen reference SDK, with and without replay.
+        # Each day: the first one with and without replay, and the second
+        # one with replay. format() writes a brace as {{ or }}.
+        include: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('[{{"reference":"{0}","replay":"on"}},{{"reference":"{0}","replay":"off"}}]', inputs.reference) || '[{"reference":"reference","replay":"on"},{"reference":"reference","replay":"off"},{"reference":"sentry","replay":"on"}]') }}
     env:
       REPLAY: ${{ matrix.replay }}
+      REFERENCE: ${{ matrix.reference }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
@@ -135,5 +153,5 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: compare-ios-replay-${{ matrix.replay }}
+          name: compare-ios-${{ matrix.reference }}-replay-${{ matrix.replay }}
           path: ${{ runner.temp }}/compare
