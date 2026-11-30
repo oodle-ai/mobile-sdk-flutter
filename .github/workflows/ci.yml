@@ -51,6 +51,8 @@ jobs:
         run: |
           npm ci
           node rrweb-check.mjs ../build/rrweb
+      # The mock collector's parser of the second reference SDK's uploads.
+      - run: node --test tool/sentry-intake.test.mjs
       - run: flutter pub publish --dry-run
 
   # The Fieldwork example (example/) is built with this SDK and the
