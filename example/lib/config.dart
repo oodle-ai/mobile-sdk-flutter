@@ -1,0 +1,132 @@
+import 'dart:io';
+
+/// The SDKs that one start of the app runs.
+enum TelemetryProvider { none, oodle, reference, both }
+
+TelemetryProvider? providerNamed(String? name) {
+  for (final p in TelemetryProvider.values) {
+    if (p.name == name) return p;
+  }
+  return null;
+}
+
+// Build settings. CI sets them with --dart-define (scripts/ci/build-example.sh).
+
+/// The SDKs that a start of the app runs when the scenario does not
+/// choose them.
+final TelemetryProvider telemetryProvider =
+    providerNamed(const String.fromEnvironment('FIXTURE_PROVIDER')) ??
+    TelemetryProvider.oodle;
+
+/// True walks through the app at start (lib/autopilot.dart), so a CI run
+/// gets every event type without taps that it cannot script.
+const bool autopilot = bool.fromEnvironment('FIXTURE_AUTOPILOT');
+
+/// The upload and log settings of both SDKs. `ci` (the default): small,
+/// frequent uploads and the Oodle debug log, so the CI checks find the data
+/// fast. `shipped`: the defaults of each SDK, as an app ships them. The
+/// cost runs (scripts/compare/cost.sh) use them, so they measure what an
+/// app pays. A scenario sets them before the SDKs start.
+enum SdkSettings { ci, shipped }
+
+SdkSettings _sdkSettings = SdkSettings.ci;
+void setSdkSettings(SdkSettings value) => _sdkSettings = value;
+bool shippedSettings() => _sdkSettings == SdkSettings.shipped;
+
+// The CI mock collector runs on the host. The Android emulator reaches the
+// host at 10.0.2.2; the iOS simulator shares its network.
+String get _host => Platform.isAndroid ? '10.0.2.2' : 'localhost';
+
+const String _collectorDefine = String.fromEnvironment('COLLECTOR_URL');
+const String _apiDefine = String.fromEnvironment('API_URL');
+
+/// The Oodle collector, and the control channel of the CI scenarios
+/// (tool/mock-collector.mjs).
+String get collectorUrl =>
+    _collectorDefine.isNotEmpty ? _collectorDefine : 'http://$_host:4318';
+
+const String _controlDefine = String.fromEnvironment('FIXTURE_CONTROL_URL');
+
+/// The control channel of the scenarios (`/fixture/*` of the mock
+/// collector). It is the collector by default. Set it when the SDK sends
+/// to a real Oodle collector, so the scenarios still come from the local
+/// mock collector.
+String get controlUrl =>
+    _controlDefine.isNotEmpty ? _controlDefine : collectorUrl;
+
+/// The stand-in app API of the mock collector (--api-port). Requests to
+/// it are app traffic: they get trace headers and become resource events.
+String get apiUrl =>
+    _apiDefine.isNotEmpty ? _apiDefine : 'http://$_host:4319/api';
+
+/// The host of [apiUrl]: both SDKs add trace headers to its requests.
+String get apiHost => Uri.parse(apiUrl).host;
+
+class OodleSettings {
+  const OodleSettings();
+  String get instanceId => const String.fromEnvironment(
+    'OODLE_INSTANCE_ID',
+    defaultValue: 'fixture',
+  );
+  String get apiKey => const String.fromEnvironment(
+    'OODLE_API_KEY',
+    defaultValue: 'fixture-rum-key',
+  );
+  String get endpoint => collectorUrl;
+  String get env =>
+      const String.fromEnvironment('OODLE_ENV', defaultValue: 'ci');
+}
+
+const OodleSettings oodleConfig = OodleSettings();
+
+/// The real credentials of the replay probe
+/// (.github/workflows/reference-replay-probe.yml), or null. With them, the
+/// reference SDK sends to its own servers, with its debug log on.
+class ReferenceProbe {
+  const ReferenceProbe(this.applicationId, this.clientToken, this.site);
+  final String applicationId;
+  final String clientToken;
+  final String site;
+}
+
+const String _probeApplicationId = String.fromEnvironment(
+  'REFERENCE_PROBE_APPLICATION_ID',
+);
+final ReferenceProbe? referenceProbe = _probeApplicationId.isEmpty
+    ? null
+    : const ReferenceProbe(
+        _probeApplicationId,
+        String.fromEnvironment('REFERENCE_PROBE_CLIENT_TOKEN'),
+        String.fromEnvironment('REFERENCE_PROBE_SITE', defaultValue: 'US1'),
+      );
+
+class ReferenceSettings {
+  const ReferenceSettings(
+    this.clientToken,
+    this.applicationId,
+    this.site,
+    this.env,
+  );
+  final String clientToken;
+  final String applicationId;
+  final String site;
+  final String env;
+}
+
+// Placeholder credentials: the reference SDK checks only their form. Its
+// uploads go to the mock collector (customEndpoint in
+// telemetry/reference.dart), which does not check them.
+final ReferenceSettings referenceConfig = switch (referenceProbe) {
+  final p? => ReferenceSettings(
+    p.clientToken,
+    p.applicationId,
+    p.site,
+    'replay-probe',
+  ),
+  null => const ReferenceSettings(
+    'pub-fixture-placeholder-token',
+    '00000000-0000-0000-0000-000000000000',
+    'US1',
+    'ci',
+  ),
+};

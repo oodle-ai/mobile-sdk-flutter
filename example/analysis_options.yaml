@@ -1,0 +1,12 @@
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  errors:
+    # The example builds with the oldest Flutter that the SDK supports,
+    # where Material is only in package:flutter. Newer Flutter marks that
+    # import as deprecated.
+    deprecated_member_use: ignore
+  exclude:
+    - build/**
+    - android/**
+    - ios/**

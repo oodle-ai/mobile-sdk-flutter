@@ -1,0 +1,94 @@
+import 'dart:async';
+
+import 'autopilot.dart';
+import 'config.dart';
+import 'model.dart';
+import 'network.dart';
+import 'telemetry/telemetry.dart';
+
+/// The time that each walk blocks the UI isolate. It is two times the
+/// long task threshold that the fixture gives both SDKs (200 ms), so a
+/// tracker that samples the isolate at an interval still measures more
+/// than the threshold. scripts/compare/parity.mjs requires a long task of
+/// this block.
+const int forcedBlockMs = 400;
+
+/// Keeps the UI isolate busy for [ms], as a slow build or a large parse
+/// does.
+void blockUiIsolate(int ms) {
+  final watch = Stopwatch()..start();
+  while (watch.elapsedMilliseconds < ms) {
+    // Busy on purpose: a timer or an await gives the isolate back.
+  }
+}
+
+const int _mask32 = 0xffffffff;
+
+int _imul(int a, int b) => (a * b) & _mask32;
+
+/// A small seeded random number generator (mulberry32), so a seed always
+/// gives the same walk. It gives the same numbers as the React Native
+/// fixture's for the same seed.
+double Function() seededRandom(int seed) {
+  var a = seed & _mask32;
+  return () {
+    a = (a + 0x6d2b79f5) & _mask32;
+    var t = a;
+    t = _imul(t ^ (t >>> 15), t | 1);
+    t = (t ^ ((t + _imul(t ^ (t >>> 7), t | 61)) & _mask32)) & _mask32;
+    return ((t ^ (t >>> 14)) & _mask32) / 4294967296;
+  };
+}
+
+/// One launch of the soak scenario (scripts/compare/soak.sh): a random
+/// walk through the app from [seed], with the same steps for every SDK.
+/// Each step is a new tab, a custom action, a handled error or an app
+/// request. The names of actions and errors hold the step number, so
+/// scripts/compare/parity.mjs can match what each SDK reported.
+///
+/// It sends `scenario:<name>` first and `soak:done:<name>` last, so the
+/// checks can find the session of the launch and see that the walk ended.
+/// After the steps, it sends `soak:long-task:<name>` and then blocks the
+/// UI isolate for [forcedBlockMs], so the checks know when a long task
+/// must start. The walk runs the same with no SDK, so the cost runs
+/// measure each SDK against the same work. Returns a stop function.
+void Function() runSoak(String name, int seed, int steps, GoTo go) {
+  var stopped = false;
+  final next = seededRandom(seed);
+  unawaited(() async {
+    // Let the first view reach the collector first.
+    await wait(3000);
+    if (stopped) return;
+    telemetry.action('scenario:$name', {'seed': seed});
+    var tab = 'Home';
+    for (var n = 1; n <= steps && !stopped; n++) {
+      await wait(400 + (next() * 800).floor());
+      if (stopped) return;
+      final r = next();
+      if (r < 0.4) {
+        final others = tabs.where((t) => t != tab).toList();
+        tab = others[(next() * others.length).floor()];
+        go(tab);
+      } else if (r < 0.7) {
+        telemetry.action('Soak action $n', {'step': n});
+      } else if (r < 0.8) {
+        telemetry.error(FixtureError('Soak error $n'), StackTrace.current, {
+          'step': n,
+        });
+      } else {
+        try {
+          await appGet('$apiUrl/soak/$n?seed=$seed');
+        } catch (_) {
+          // The walk goes on without the answer, as an app does offline.
+        }
+      }
+    }
+    if (stopped) return;
+    telemetry.action('soak:long-task:$name');
+    blockUiIsolate(forcedBlockMs);
+    go('Home');
+    await wait(1000);
+    if (!stopped) telemetry.action('soak:done:$name');
+  }());
+  return () => stopped = true;
+}
