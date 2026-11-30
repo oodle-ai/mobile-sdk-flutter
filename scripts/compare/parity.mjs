@@ -82,6 +82,10 @@ const SENTRY_LEVELS = {
   'walk-done': 'info',
   'custom-actions': 'info',
   screens: 'info',
+  // Data that the second reference SDK did not send is a finding about
+  // that SDK, not about Oodle: its presence checks are info. The first
+  // reference SDK keeps them as must checks.
+  'replay (reference)': 'info',
 };
 const levelOf = (check, level) => (second ? (SENTRY_LEVELS[check] ?? level) : level);
 
@@ -173,12 +177,23 @@ for (const launch of launches) {
     marks[sdk] = found.length;
     session[sdk] = found.length === 1 ? found[0].session : undefined;
   }
-  compare('launch-session', 'must', launch, marks.oodle, marks.reference, marks.oodle === 1 && marks.reference === 1);
+  // A launch that the second reference SDK sent no data for is an info
+  // finding about that SDK. Oodle's own checks (against the app API, the
+  // CI taps and the expected replay) still run for the launch; the checks
+  // that compare the two SDKs do not.
+  const refMissing = second && marks.reference !== 1;
+  if (second) {
+    compare('launch-session', 'must', launch, marks.oodle, 1, marks.oodle === 1, ['Oodle', 'expected']);
+    compare('launch-session (reference)', 'info', launch, marks.reference, 1, marks.reference === 1, [refLabel, 'expected']);
+  } else {
+    compare('launch-session', 'must', launch, marks.oodle, marks.reference, marks.oodle === 1 && marks.reference === 1);
+  }
   // Without the session of the launch in both SDKs, the rest has nothing to compare.
-  if (!session.oodle || !session.reference) continue;
-  const of = (sdk) => bySession[sdk].get(session[sdk]) ?? [];
+  if (!session.oodle || (!session.reference && !refMissing)) continue;
+  const of = (sdk) => (session[sdk] ? (bySession[sdk].get(session[sdk]) ?? []) : []);
   const per = (fn) => SDKS.map((sdk) => fn(of(sdk), sdk));
   const check = (name, level, fn) => {
+    if (refMissing) return;
     const [oodle, reference] = per(fn);
     compare(name, level, launch, oodle, reference);
   };
@@ -323,7 +338,7 @@ for (const launch of launches) {
   const fmt = (t) => screens.map((s) => `${s} ${Math.round((t[s] ?? 0) / 100) / 10}s`).join(', ');
   if (!second) compare('time-spent', 'info', launch, fmt(oodleTime), fmt(referenceTime), close);
 
-  const [oodleReplay, referenceReplay] = SDKS.map((sdk) => replayBySession[sdk].get(session[sdk]) ?? []);
+  const [oodleReplay, referenceReplay] = SDKS.map((sdk) => (session[sdk] ? (replayBySession[sdk].get(session[sdk]) ?? []) : []));
   // Each SDK against what the run expects: a replay with a full snapshot
   // when replay is on, and none when it is off. Each SDK has its own
   // check, so an allowlist entry for one SDK does not hide the other.
