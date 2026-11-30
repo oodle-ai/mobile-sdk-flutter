@@ -1,0 +1,31 @@
+# Dart and Flutter
+.dart_tool/
+.packages
+build/
+pubspec.lock
+.flutter-plugins
+.flutter-plugins-dependencies
+coverage/
+
+# Android
+android/.gradle/
+android/build/
+android/.cxx/
+android/local.properties
+*.iml
+
+# iOS
+ios/build/
+ios/Pods/
+ios/.symlinks/
+**/xcuserdata/
+
+# Node tools (mock collector, rrweb check)
+node_modules/
+
+# Local data of the mock collector
+.collector/
+
+.DS_Store
+.idea/
+.claude/
