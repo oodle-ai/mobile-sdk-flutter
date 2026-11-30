@@ -3,6 +3,8 @@ import 'dart:io' show Platform;
 import 'dart:math' as math;
 import 'dart:ui' show PlatformDispatcher;
 
+import 'package:flutter/services.dart' show FlutterVersion;
+
 import '../events/view_state.dart';
 import '../version.dart';
 import 'clock.dart';
@@ -70,14 +72,11 @@ String _installationId() {
   return id;
 }
 
-/// The Dart version, the first word of `Platform.version`.
-String _runtimeVersion() {
-  try {
-    return Platform.version.split(' ').first;
-  } catch (_) {
-    return '';
-  }
-}
+/// The Flutter version that built the app. The pages show it beside the
+/// runtime name, "Flutter", so it must be Flutter's and not Dart's: the
+/// Dart version read as a Flutter version far from the real one. The
+/// build tool defines it for every build; a build without it gives ''.
+String _runtimeVersion() => FlutterVersion.version ?? '';
 
 /// The device facts that Dart can read, for a platform without the
 /// plugin, and as the base of what native code gives.
