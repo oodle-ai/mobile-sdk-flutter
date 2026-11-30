@@ -20,6 +20,7 @@ import 'model.dart';
 import 'network.dart';
 import 'scenario.dart';
 import 'telemetry/reference.dart' show setReferenceDebug;
+import 'telemetry/sentry.dart' show setSentryDebug;
 import 'telemetry/telemetry.dart';
 
 /// Keeps the semantics tree on for the life of the app.
@@ -38,6 +39,7 @@ Future<void> main() async {
   final scenario = await fetchScenario();
   setReferenceFirst(scenario.referenceFirst);
   setReferenceDebug(scenario.debug);
+  setSentryDebug(scenario.debug);
   setSdkSettings(scenario.settings);
   setAppClient(scenario.client);
   final provider = scenario.provider;

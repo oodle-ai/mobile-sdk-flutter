@@ -26,11 +26,13 @@ class Scenario {
 
   final String name;
 
-  /// True starts the reference SDK before Oodle (`order`:
+  /// True starts the reference SDK of the launch (the first with `both`,
+  /// the second with `both-sentry`) before Oodle (`order`:
   /// `reference-first`).
   final bool referenceFirst;
 
-  /// The SDKs that this start of the app runs. When not set, the build's
+  /// The SDKs that this start of the app runs (`provider`: a
+  /// TelemetryProvider id, config.dart). When not set, the build's
   /// provider.
   final TelemetryProvider? provider;
 
@@ -41,8 +43,8 @@ class Scenario {
   final int seed;
   final int steps;
 
-  /// True starts the reference SDK with its debug log, to find why it
-  /// sends nothing.
+  /// True starts the reference SDKs with their debug logs, to find why
+  /// they send nothing.
   final bool debug;
 
   /// The upload and log settings of both SDKs (config.dart). Default `ci`.

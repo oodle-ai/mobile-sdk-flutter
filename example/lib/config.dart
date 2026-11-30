@@ -1,11 +1,24 @@
 import 'dart:io';
 
-/// The SDKs that one start of the app runs.
-enum TelemetryProvider { none, oodle, reference, both }
+/// The SDKs that one start of the app runs. [id] is the name in a
+/// scenario and in FIXTURE_PROVIDER. `both` is Oodle with the first
+/// reference SDK, and `both-sentry` is Oodle with the second reference
+/// SDK (telemetry/sentry.dart).
+enum TelemetryProvider {
+  none('none'),
+  oodle('oodle'),
+  reference('reference'),
+  both('both'),
+  sentry('sentry'),
+  bothSentry('both-sentry');
+
+  const TelemetryProvider(this.id);
+  final String id;
+}
 
 TelemetryProvider? providerNamed(String? name) {
   for (final p in TelemetryProvider.values) {
-    if (p.name == name) return p;
+    if (p.id == name) return p;
   }
   return null;
 }
@@ -130,3 +143,17 @@ final ReferenceSettings referenceConfig = switch (referenceProbe) {
     'ci',
   ),
 };
+
+const String _sentryDsnDefine = String.fromEnvironment('SENTRY_DSN');
+
+/// The DSN of the second reference SDK (telemetry/sentry.dart). By
+/// default it points at the mock collector, which takes the SDK's
+/// envelopes on `/api/<project>/envelope/`. The key is a placeholder: the
+/// SDK checks only the form of the DSN, and the mock collector does not
+/// check the key. The control URL is the mock collector also when Oodle
+/// sends to a real collector.
+String get sentryDsn {
+  if (_sentryDsnDefine.isNotEmpty) return _sentryDsnDefine;
+  final control = Uri.parse(controlUrl);
+  return control.replace(userInfo: 'fixturepublickey', path: '/1').toString();
+}
