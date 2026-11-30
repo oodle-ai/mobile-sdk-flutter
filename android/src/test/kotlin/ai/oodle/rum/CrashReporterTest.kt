@@ -33,4 +33,14 @@ internal class CrashReporterTest {
     val stack = CrashReporter.toJson(1, "worker", error).getString("stack")
     assertEquals("Thread: worker\n".length + CrashReporter.MAX_STACK_CHARS, stack.length)
   }
+
+  @Test
+  fun stopsOnALoopOfCauses() {
+    val a = IllegalStateException("a")
+    val b = RuntimeException("b", a)
+    a.initCause(b)
+    val json = CrashReporter.toJson(1, "t", a)
+    assertEquals("a", json.getString("message"))
+    assertTrue(CrashReporter.rootCause(a) === a || CrashReporter.rootCause(a) === b)
+  }
 }

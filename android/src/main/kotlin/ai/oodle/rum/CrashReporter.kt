@@ -17,6 +17,7 @@ import kotlin.system.exitProcess
 object CrashReporter {
   private const val CRASH_FILE = "crash.json"
   internal const val MAX_STACK_CHARS = 32_000
+  internal const val MAX_CAUSE_DEPTH = 64
 
   @Volatile private var installed = false
 
@@ -45,8 +46,7 @@ object CrashReporter {
 
   /** The crash record that consumePendingCrash gives to Dart. */
   internal fun toJson(timestamp: Long, threadName: String, error: Throwable): JSONObject {
-    var root = error
-    while (root.cause != null && root.cause !== root) root = root.cause!!
+    val root = rootCause(error)
     val stack = error.stackTraceToString().let { if (it.length > MAX_STACK_CHARS) it.substring(0, MAX_STACK_CHARS) else it }
     val json = JSONObject()
     json.put("timestamp", timestamp)
@@ -55,6 +55,22 @@ object CrashReporter {
     json.put("stack", "Thread: $threadName\n$stack")
     json.put("source", "android")
     return json
+  }
+
+  /**
+   * The last cause of [error]. Two exceptions can each be the cause of the
+   * other (initCause() refuses only an exception that is its own cause).
+   * The walk then has no end, and the crash handler would never pass the
+   * crash on: so it stops after [MAX_CAUSE_DEPTH] steps.
+   */
+  internal fun rootCause(error: Throwable): Throwable {
+    var root = error
+    for (i in 0 until MAX_CAUSE_DEPTH) {
+      val next = root.cause ?: break
+      if (next === root) break
+      root = next
+    }
+    return root
   }
 
   private fun write(dir: File, thread: Thread, error: Throwable) {

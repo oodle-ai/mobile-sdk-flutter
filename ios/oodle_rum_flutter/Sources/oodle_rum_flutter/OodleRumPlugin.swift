@@ -261,14 +261,21 @@ final class OodleRumNative {
   // MARK: Watchdog, connectivity
 
   func startWatchdog(_ thresholdMs: Double) -> Bool {
+    // Int(_:) traps on Infinity and NaN.
+    let ms = thresholdMs.isFinite && thresholdMs > 0 ? min(thresholdMs, 60_000) : 2000
+    // An app that iOS starts in the background (a push, a background
+    // fetch) gets no didEnterBackground notification, so the watchdog
+    // must read the state now. Flutter calls this on the main thread,
+    // where the state can be read.
+    let foreground: Bool? = Thread.isMainThread ? UIApplication.shared.applicationState != .background : nil
     lock.lock()
     defer { lock.unlock() }
     if let w = watchdog {
+      w.configure(thresholdMs: ms, foreground: foreground)
       w.setEnabled(true)
     } else {
-      // Int(_:) traps on Infinity and NaN.
-      let ms = thresholdMs.isFinite && thresholdMs > 0 ? min(thresholdMs, 60_000) : 2000
       let w = HangWatchdog(thresholdMs: ms, events: events)
+      w.configure(thresholdMs: ms, foreground: foreground)
       w.start()
       watchdog = w
     }
@@ -366,20 +373,29 @@ final class NativeEventQueue {
 /// it. The thread waits, and does not wake, while the app is in the
 /// background or the session is not sampled.
 final class HangWatchdog {
-  private let thresholdMs: Double
   private let events: NativeEventQueue
   private var thread: Thread?
   private let condition = NSCondition()
-  /// Guarded by `condition`.
+  // Guarded by `condition`.
+  private var thresholdMs: Double
   private var enabled = true
   private var foreground = true
+  /// Counts the moves to the background. A block sent just before iOS
+  /// suspends the app runs only after the app comes back; the watchdog
+  /// then sees the foreground again, and the time that the app was
+  /// suspended looks like a hang. A stall during which this count changed
+  /// is not recorded.
+  private var pauses = 0
 
   init(thresholdMs: Double, events: NativeEventQueue) {
     self.thresholdMs = thresholdMs
     self.events = events
     let center = NotificationCenter.default
     center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil) { [weak self] _ in
-      self?.update { $0.foreground = false }
+      self?.update {
+        $0.foreground = false
+        $0.pauses &+= 1
+      }
     }
     center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: nil) { [weak self] _ in
       self?.update { $0.foreground = true }
@@ -390,6 +406,17 @@ final class HangWatchdog {
     update { $0.enabled = on }
   }
 
+  /// A new threshold, and the app state when the caller knows it.
+  func configure(thresholdMs: Double, foreground: Bool?) {
+    update {
+      $0.thresholdMs = thresholdMs
+      if let foreground = foreground {
+        if $0.foreground && !foreground { $0.pauses &+= 1 }
+        $0.foreground = foreground
+      }
+    }
+  }
+
   private func update(_ change: (HangWatchdog) -> Void) {
     condition.lock()
     change(self)
@@ -397,10 +424,11 @@ final class HangWatchdog {
     condition.unlock()
   }
 
-  private var active: Bool {
+  /// True when a stall that started at [epoch] is a hang the user saw.
+  private func counts(since epoch: Int) -> Bool {
     condition.lock()
     defer { condition.unlock() }
-    return enabled && foreground
+    return enabled && foreground && pauses == epoch
   }
 
   func start() {
@@ -415,16 +443,18 @@ final class HangWatchdog {
     while true {
       condition.lock()
       while !(enabled && foreground) { condition.wait() }
+      let epoch = pauses
+      let threshold = thresholdMs
       condition.unlock()
       let semaphore = DispatchSemaphore(value: 0)
       let postedAt = CACurrentMediaTime()
       DispatchQueue.main.async { semaphore.signal() }
-      if semaphore.wait(timeout: .now() + .milliseconds(finiteInt(thresholdMs))) == .timedOut {
+      if semaphore.wait(timeout: .now() + .milliseconds(finiteInt(threshold))) == .timedOut {
         // Still blocked: wait for the end so the event has the full duration.
         semaphore.wait()
         let blockedMs = (CACurrentMediaTime() - postedAt) * 1000
         // A stall in the background is the system's, not a hang the user saw.
-        if active {
+        if counts(since: epoch) {
           events.add([
             "type": "app_hang",
             "timestamp": OodleRumNative.nowMs() - finiteInt64(blockedMs),

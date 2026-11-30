@@ -71,6 +71,7 @@ class OodleRumPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
       app?.registerActivityLifecycleCallbacks(lifecycle)
       application = app
     }
+    safely { synchronized(Companion) { attachedPlugins++ } }
     // An engine can start without an activity (a background isolate).
     // Then no activity callback comes until the app is opened.
     safely { if (isForeground()) onForeground() else onBackground() }
@@ -82,6 +83,19 @@ class OodleRumPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     channel = null
     application = null
     context = null
+    // The watchdog and the vitals sampler belong to the process, and only
+    // the lifecycle callbacks of an attached plugin pause them. After the
+    // last engine goes, nothing would pause them in the background, so
+    // they stop. The Dart side of a new engine starts them again.
+    safely {
+      val last = synchronized(Companion) { attachedPlugins = maxOf(0, attachedPlugins - 1); attachedPlugins == 0 }
+      if (last) {
+        Watchdog.stop()
+        Watchdog.pause()
+        Vitals.stop()
+        Vitals.pause()
+      }
+    }
   }
 
   override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -185,6 +199,9 @@ class OodleRumPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     const val CHANNEL = "ai.oodle.rum/native"
     private const val OFF_MAIN = true
     private const val ON_MAIN = false
+
+    /** The plugin objects attached to an engine now. Guarded by Companion. */
+    private var attachedPlugins = 0
 
     /** One thread for all engines: the calls are short and few. */
     private val worker: ExecutorService by lazy {
