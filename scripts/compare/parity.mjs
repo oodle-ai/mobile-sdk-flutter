@@ -359,6 +359,12 @@ if (tapsOf.size) {
     'not made',
   ]);
 }
+// Launches whose app process ended before CI measured it (soak.sh
+// app_ended): a crash, often one of the device. Each SDK reports a crash
+// that it saw at the next start (the crashes check); this row names the
+// launches.
+const ended = bothLaunches.filter((l) => l.app_ended === true).map((l) => l.name);
+compare('app-ended', 'info', 'all', ended.length, 0, ended.length === 0, [ended.join(', ') || 'launches whose app ended', 'expected']);
 // Over the whole run: an event that arrives twice counts twice.
 const dupes = Object.fromEntries(SDKS.map((sdk) => [sdk, events[sdk].length - new Set(events[sdk].map((e) => e.id)).size]));
 // The second reference SDK's rows come from its items: an error or a
