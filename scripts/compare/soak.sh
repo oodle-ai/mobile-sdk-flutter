@@ -40,10 +40,12 @@
 #             1 and 2, io on 3 and 4, and so on:
 #             with ORDER=alternate, each four launches have each order
 #             with each fetch.
-#   TAPS      on|off: CI taps two tabs in each launch, 8 s and 12 s after
-#             the start, with a real touch (tap_label in
-#             scripts/ci/device.sh), and records the taps that it made
-#             (default on)
+#   TAPS      on|off: CI taps two tabs in each launch (a tab, then Home),
+#             with a real touch (tap_label in scripts/ci/device.sh), and
+#             records the taps that it made (default on). The walk stops
+#             at its middle step until the taps are done (the tap window,
+#             example/lib/soak.dart), so a tap does not come while the walk
+#             changes the screen.
 #   SDK_SETTINGS  ci|shipped: the upload and log settings of both SDKs
 #             (example/lib/config.dart, default ci)
 #   REFERENCE_DEBUG  1 starts the reference SDKs with their debug logs, in the device log
@@ -76,18 +78,34 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 # view, and sends its last action 1 s after the last step. The rest is
 # time to start.
 LAUNCH_SECONDS=$((8 + (STEPS * 12 + 9) / 10))
+# With taps, the walk stops at its middle step (TAP_STEP, as in
+# example/lib/soak.dart) until CI made them. After the taps, the launch
+# runs for the steps from TAP_STEP to the end, the last action, the forced
+# block and a margin.
+TAP_STEP=$(((STEPS + 1) / 2))
+AFTER_TAPS_SECONDS=$((4 + ((STEPS - TAP_STEP + 1) * 12 + 9) / 10))
+# How long CI waits for the walk to stop for the taps.
+TAP_WINDOW_WAIT=$((LAUNCH_SECONDS + 20))
 PREFIX="$PROVIDER-$REPLAY-r$ROUND"
 REPLAY_JSON=$([ "$REPLAY" = off ] && echo false || echo true)
 DEBUG_JSON=$([ "${REFERENCE_DEBUG:-0}" = 1 ] && echo true || echo false)
 LAUNCHES_FILE="${LAUNCHES_FILE:-$OUT/launches.ndjson}"
 ENDS=(background return kill)
 
+TAPS_JSON=$([ "$TAPS" = on ] && echo true || echo false)
+
 # set_scenario <name> <seed> [order] [fetch]
 set_scenario() {
   curl -fsS -X POST "$COLLECTOR/fixture/scenario" -d "$(printf \
-    '{"name":"%s","provider":"%s","replay":%s,"seed":%d,"steps":%d,"debug":%s,"settings":"%s","order":"%s","fetch":"%s"}' \
-    "$1" "$PROVIDER" "$REPLAY_JSON" "$2" "$STEPS" "$DEBUG_JSON" "$SDK_SETTINGS" "${3:-oodle-first}" "${4:-http}")" > /dev/null
+    '{"name":"%s","provider":"%s","replay":%s,"seed":%d,"steps":%d,"debug":%s,"settings":"%s","order":"%s","fetch":"%s","taps":%s}' \
+    "$1" "$PROVIDER" "$REPLAY_JSON" "$2" "$STEPS" "$DEBUG_JSON" "$SDK_SETTINGS" "${3:-oodle-first}" "${4:-http}" "$TAPS_JSON")" > /dev/null
 }
+
+# The walk of launch <name> stopped for the taps (tool/mock-collector.mjs
+# writes the request to fixture.ndjson). The grep reads all its input.
+tap_window_open() { grep -F "\"kind\":\"tap-window\",\"scenario\":\"$1\"" "$OUT/fixture.ndjson" > /dev/null 2>&1; }
+# Lets the walk of launch <name> go on.
+close_tap_window() { curl -sS -X POST "$COLLECTOR/fixture/tap-window?name=$1" > /dev/null 2>&1 || true; }
 
 # The order of the SDKs in launch <n>.
 order_of() {
@@ -175,14 +193,24 @@ for i in $(seq 1 "$LAUNCHES"); do
   taps=
   missed=
   if [ "$TAPS" = on ]; then
-    offset=8
-    for label in "${TAP_TABS[$((i % ${#TAP_TABS[@]}))]}" Home; do
-      sleep_until $((started + offset))
-      if tap_label "$label"; then taps="$taps\"$label\","; else missed="$missed\"$label\","; fi
-      offset=$((offset + 4))
+    # The taps come while the walk waits, on a tab with its tab bar.
+    window=no
+    while [ $((SECONDS - started)) -lt "$TAP_WINDOW_WAIT" ]; do
+      if tap_window_open "$name"; then window=yes; break; fi
+      sleep 0.5
     done
+    for label in "${TAP_TABS[$((i % ${#TAP_TABS[@]}))]}" Home; do
+      if [ "$window" = yes ] && tap_label "$label"; then taps="$taps\"$label\","; else missed="$missed\"$label\","; fi
+      # Time for the app to show the tab of the tap.
+      sleep 1
+    done
+    close_tap_window "$name"
+    end_at=$((SECONDS + AFTER_TAPS_SECONDS))
+    if [ "$end_at" -lt $((started + LAUNCH_SECONDS)) ]; then end_at=$((started + LAUNCH_SECONDS)); fi
+    sleep_until "$end_at"
+  else
+    sleep_until $((started + LAUNCH_SECONDS))
   fi
-  sleep_until $((started + LAUNCH_SECONDS))
   if [ -n "$sampler" ]; then wait "$sampler" || true; fi
   # A killed app is measured before the kill. The other ends are measured
   # after the background, so the work that the SDKs do on the way to the

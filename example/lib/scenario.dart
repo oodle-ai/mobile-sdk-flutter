@@ -22,6 +22,7 @@ class Scenario {
     this.debug = false,
     this.settings = SdkSettings.ci,
     this.client = AppClient.http,
+    this.tapWindow = false,
   });
 
   final String name;
@@ -53,6 +54,10 @@ class Scenario {
   /// The HTTP client of the app's requests (`fetch`: `http`, the
   /// default, or `io`; lib/network.dart).
   final AppClient client;
+
+  /// True stops a soak walk once at its middle step until CI made its
+  /// taps (`taps`: true; lib/soak.dart, scripts/compare/soak.sh).
+  final bool tapWindow;
 
   String get order => referenceFirst ? 'reference-first' : 'oodle-first';
 }
@@ -97,6 +102,7 @@ Future<Scenario> fetchScenario() async {
           ? SdkSettings.shipped
           : SdkSettings.ci,
       client: body['fetch'] == 'io' ? AppClient.io : AppClient.http,
+      tapWindow: body['taps'] == true,
     );
   } catch (_) {
     return noScenario;
@@ -127,7 +133,13 @@ void reportReady(Scenario scenario) {
 /// of the walk. Returns a stop function.
 void Function() runScenario(Scenario scenario, GoTo go) {
   if (scenario.name.startsWith('soak') || scenario.name == garbageScenario) {
-    return runSoak(scenario.name, scenario.seed, scenario.steps, go);
+    return runSoak(
+      scenario.name,
+      scenario.seed,
+      scenario.steps,
+      go,
+      tapWindow: scenario.tapWindow,
+    );
   }
   var stopped = false;
   unawaited(() async {

@@ -45,8 +45,13 @@
 //                           Fields that the POST leaves out get their defaults.
 //   GET  /fixture/ready     the app started its SDKs and its first view
 //                           (?name=<scenario>)
+//   GET  /fixture/tap-window  a soak walk waits for the taps of CI
+//                           (?name=<scenario>). The answer comes when CI
+//                           sends POST /fixture/tap-window?name=<scenario>,
+//                           or after TAP_WINDOW_MS. Only this repository's
+//                           copy has it (example/lib/soak.dart).
 // It writes the time of each of these calls to <out>/fixture.ndjson
-// (kind set, read or ready). The host clock gives the start time of a
+// (kind set, read, ready or tap-window). The host clock gives the start time of a
 // launch on both platforms: from the scenario set to the app's read
 // (Dart runs) and to its ready call (scripts/compare/cost.mjs).
 // While `offline` is true, uploads get a reset connection, as when the
@@ -127,9 +132,42 @@ function readBody(req) {
   });
 }
 
+/** The longest time that a walk waits for CI's taps. */
+const TAP_WINDOW_MS = 60_000;
+/** The walks that wait for CI's taps: scenario name to the open answer. */
+const tapWindows = new Map();
+
+function handleTapWindow(req, res, url, now) {
+  const name = url.searchParams.get('name') ?? '';
+  if (req.method === 'POST') {
+    const open = tapWindows.get(name);
+    tapWindows.delete(name);
+    open?.();
+    res.writeHead(open ? 204 : 404).end();
+    return;
+  }
+  appendLines(fixtureFile, [{ received_ms: now, kind: 'tap-window', scenario: name }]);
+  let done = false;
+  const answer = () => {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    if (!res.destroyed) res.writeHead(204).end();
+  };
+  const timer = setTimeout(() => {
+    if (tapWindows.get(name) === answer) tapWindows.delete(name);
+    answer();
+  }, TAP_WINDOW_MS);
+  tapWindows.set(name, answer);
+}
+
 async function handleFixture(req, res) {
   const now = Date.now();
   const url = new URL(req.url, 'http://collector');
+  if (url.pathname === '/fixture/tap-window') {
+    handleTapWindow(req, res, url, now);
+    return;
+  }
   if (url.pathname === '/fixture/ready') {
     appendLines(fixtureFile, [{ received_ms: now, kind: 'ready', scenario: url.searchParams.get('name') ?? '' }]);
     res.writeHead(204).end();
@@ -368,7 +406,7 @@ function garble(req, res) {
 }
 
 const server = http.createServer((req, res) => {
-  const route = req.url.startsWith('/fixture/scenario') || req.url.startsWith('/fixture/ready')
+  const route = req.url.startsWith('/fixture/scenario') || req.url.startsWith('/fixture/ready') || req.url.startsWith('/fixture/tap-window')
     ? handleFixture
     : req.method !== 'POST'
       ? null
