@@ -16,17 +16,26 @@ concurrency:
 jobs:
   # The package on the oldest Flutter that it supports and on the newest.
   check:
+    name: check (${{ matrix.flutter }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        flutter: ['3.38.x', 'stable']
+        # An empty version gives the newest release of the channel. The
+        # matrix holds it, because an expression cannot give an empty
+        # string: in `a && '' || b`, the empty string is false and the
+        # result is b.
+        include:
+          - flutter: 3.38.x
+            version: 3.38.x
+          - flutter: stable
+            version: ''
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           channel: stable
-          flutter-version: ${{ matrix.flutter == 'stable' && '' || matrix.flutter }}
+          flutter-version: ${{ matrix.version }}
           cache: true
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
