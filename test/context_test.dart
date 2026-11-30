@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart' show FlutterVersion;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:oodle_rum_flutter/src/core/config.dart';
 import 'package:oodle_rum_flutter/src/core/context.dart';
@@ -30,6 +31,8 @@ void main() {
     expect(ctx, containsPair('device_model_identifier', 'Pixel 7 Pro'));
     expect(ctx, containsPair('platform', 'flutter'));
     expect(ctx, containsPair('process_runtime_name', 'Flutter'));
+    // The Flutter version that built the app, not the Dart version.
+    expect(ctx['process_runtime_version'], FlutterVersion.version);
     expect(ctx['process_runtime_version'], matches(RegExp(r'^\d+\.\d+')));
     expect(ctx, containsPair('network_connection_type', 'wifi'));
     expect(ctx, containsPair('user_status', 'anonymous'));
