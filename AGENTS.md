@@ -210,6 +210,13 @@ dart format --output=none --set-exit-if-changed . && flutter analyze && flutter 
 - CI shell scripts use `set -euo pipefail`. Do not stop reading a pipe
   early (`head`, `grep -q`): the writer gets SIGPIPE and the script stops
   at random.
+  A measure of a process that is gone (`cpu_ms`, `mem_kb`) fails too:
+  end it with `|| true` where the app can have ended.
+- The CI taps of a soak launch come in a tap window: the walk stops at
+  its middle step (`/fixture/tap-window` of the mock collector) until
+  `soak.sh` made its taps. A tap at a fixed time could come while the
+  walk changed the screen; then no widget handled it, and `taps` failed
+  with no SDK at fault.
 
 ## Release
 
