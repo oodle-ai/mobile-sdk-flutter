@@ -23,6 +23,15 @@
 //                    <out>/reference-events.ndjson  one reference SDK RUM event per line
 //   /reference/replay  <out>/reference-replay.ndjson  one Session Replay segment per line
 // It stores a reference SDK upload with the same decoded bytes only once.
+// The example's second reference SDK (example/lib/telemetry/sentry.dart)
+// posts envelopes to /api/<project>/envelope/ (and single events to
+// /api/<project>/store/). Only this repository has this part
+// (sentry-intake.mjs); the React Native SDK's copy does not:
+//   <out>/sentry-events.ndjson  one item per line (event, transaction, session,
+//                               client_report, ...), tagged with the scenario
+//   <out>/sentry-replay.ndjson  one replay segment per line: the replay_event
+//                               fields and a summary of the recording and video
+// It stores an envelope that comes again with the same items only once.
 // With --api-port it also serves a stand-in app API that answers every
 // request with an empty JSON list. It has its own port, because the SDK
 // does not record requests to the collector itself. It writes each request
@@ -36,8 +45,13 @@
 //                           Fields that the POST leaves out get their defaults.
 //   GET  /fixture/ready     the app started its SDKs and its first view
 //                           (?name=<scenario>)
+//   GET  /fixture/tap-window  a soak walk waits for the taps of CI
+//                           (?name=<scenario>). The answer comes when CI
+//                           sends POST /fixture/tap-window?name=<scenario>,
+//                           or after TAP_WINDOW_MS. Only this repository's
+//                           copy has it (example/lib/soak.dart).
 // It writes the time of each of these calls to <out>/fixture.ndjson
-// (kind set, read or ready). The host clock gives the start time of a
+// (kind set, read, ready or tap-window). The host clock gives the start time of a
 // launch on both platforms: from the scenario set to the app's read
 // (Dart runs) and to its ready call (scripts/compare/cost.mjs).
 // While `offline` is true, uploads get a reset connection, as when the
@@ -52,6 +66,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describeUnknown, unknownUploadFields } from './collector-fields.mjs';
 import { decompress, parseReferenceReplay, parseReferenceRum, parseEnvelope } from './intake.mjs';
+import { envelopeKey, envelopeRows, storeRows } from './sentry-intake.mjs';
 
 const args = process.argv.slice(2);
 const opt = (name, fallback) => {
@@ -69,6 +84,8 @@ const referenceEventsFile = path.join(out, 'reference-events.ndjson');
 const referenceReplayFile = path.join(out, 'reference-replay.ndjson');
 const spansFile = path.join(out, 'spans.ndjson');
 const fixtureFile = path.join(out, 'fixture.ndjson');
+const sentryEventsFile = path.join(out, 'sentry-events.ndjson');
+const sentryReplayFile = path.join(out, 'sentry-replay.ndjson');
 
 const DEFAULT_SCENARIO = { name: 'none', order: 'oodle-first', offline: false, collector: 'ok' };
 let scenario = DEFAULT_SCENARIO;
@@ -76,6 +93,8 @@ let scenario = DEFAULT_SCENARIO;
 const seenBatches = new Set();
 /** The kind and SHA-256 of the decoded body of each reference SDK upload stored. */
 const seenReferenceUploads = new Set();
+/** The key (sentry-intake.mjs envelopeKey) of each second reference SDK upload stored. */
+const seenSentryUploads = new Set();
 
 const appendLines = (file, rows) => {
   if (rows.length) fs.appendFileSync(file, rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
@@ -113,9 +132,42 @@ function readBody(req) {
   });
 }
 
+/** The longest time that a walk waits for CI's taps. */
+const TAP_WINDOW_MS = 60_000;
+/** The walks that wait for CI's taps: scenario name to the open answer. */
+const tapWindows = new Map();
+
+function handleTapWindow(req, res, url, now) {
+  const name = url.searchParams.get('name') ?? '';
+  if (req.method === 'POST') {
+    const open = tapWindows.get(name);
+    tapWindows.delete(name);
+    open?.();
+    res.writeHead(open ? 204 : 404).end();
+    return;
+  }
+  appendLines(fixtureFile, [{ received_ms: now, kind: 'tap-window', scenario: name }]);
+  let done = false;
+  const answer = () => {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    if (!res.destroyed) res.writeHead(204).end();
+  };
+  const timer = setTimeout(() => {
+    if (tapWindows.get(name) === answer) tapWindows.delete(name);
+    answer();
+  }, TAP_WINDOW_MS);
+  tapWindows.set(name, answer);
+}
+
 async function handleFixture(req, res) {
   const now = Date.now();
   const url = new URL(req.url, 'http://collector');
+  if (url.pathname === '/fixture/tap-window') {
+    handleTapWindow(req, res, url, now);
+    return;
+  }
   if (url.pathname === '/fixture/ready') {
     appendLines(fixtureFile, [{ received_ms: now, kind: 'ready', scenario: url.searchParams.get('name') ?? '' }]);
     res.writeHead(204).end();
@@ -170,6 +222,47 @@ async function handleReference(req, res) {
     );
   }
   res.writeHead(202).end();
+}
+
+/**
+ * The second reference SDK's envelopes. Its native SDKs keep each
+ * envelope on disk until it has an answer, and send it again at the next
+ * start when the answer was lost. Its server stores such an envelope
+ * once, so this one does too: a second copy is answered and logged, and
+ * not stored.
+ */
+async function handleSentry(req, res) {
+  const raw = await readBody(req);
+  const now = Date.now();
+  const body = decompress(raw, req.headers['content-encoding']);
+  const store = /\/store\/?$/.test(new URL(req.url, 'http://collector').pathname);
+  const key = `${store ? 'store' : 'envelope'}:${envelopeKey(body)}`;
+  if (seenSentryUploads.has(key)) {
+    logRequest({ sdk: 'sentry', kind: 'envelope', raw_bytes: raw.length, decoded_bytes: body.length, duplicate: true });
+    console.log(`${new Date().toISOString()} sentry envelope again, not stored (${scenario.name})`);
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end('{}');
+    return;
+  }
+  seenSentryUploads.add(key);
+  const rows = store ? storeRows(body) : envelopeRows(body);
+  const tag = { received_ms: now, scenario: scenario.name };
+  appendLines(sentryEventsFile, rows.events.map((e) => ({ ...tag, ...e })));
+  appendLines(sentryReplayFile, rows.replay.map((r) => ({ ...tag, ...r })));
+  logRequest({
+    sdk: 'sentry',
+    kind: rows.replay.length ? 'replay' : 'envelope',
+    raw_bytes: raw.length,
+    decoded_bytes: body.length,
+    items: rows.bytes,
+    events: rows.events.length,
+    segments: rows.replay.length,
+    lags_ms: lags(rows.times, now),
+  });
+  const counts = {};
+  for (const e of rows.events) counts[e.type] = (counts[e.type] ?? 0) + 1;
+  const replay = rows.replay.map((r) => ` replay ${String(r.replay_id).slice(0, 8)} #${r.segment_id}`).join('');
+  console.log(`${new Date().toISOString()} sentry ${JSON.stringify(counts)}${replay}, ${raw.length} bytes (${scenario.name})`);
+  res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ id: rows.header.event_id ?? '' }));
 }
 
 async function handleIngest(req, res) {
@@ -313,7 +406,7 @@ function garble(req, res) {
 }
 
 const server = http.createServer((req, res) => {
-  const route = req.url.startsWith('/fixture/scenario') || req.url.startsWith('/fixture/ready')
+  const route = req.url.startsWith('/fixture/scenario') || req.url.startsWith('/fixture/ready') || req.url.startsWith('/fixture/tap-window')
     ? handleFixture
     : req.method !== 'POST'
       ? null
@@ -323,6 +416,8 @@ const server = http.createServer((req, res) => {
           ? handleTraces
           : req.url.startsWith('/reference/')
           ? handleReference
+          : /^\/api\/[^/]+\/(envelope|store)\/?(\?|$)/.test(req.url)
+          ? handleSentry
           : null;
   if (!route) {
     res.writeHead(404).end();

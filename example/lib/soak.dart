@@ -48,11 +48,19 @@ double Function() seededRandom(int seed) {
 ///
 /// It sends `scenario:<name>` first and `soak:done:<name>` last, so the
 /// checks can find the session of the launch and see that the walk ended.
+/// With [tapWindow], the walk stops once, at its middle step, until CI made
+/// its taps on the tab bar ([waitForTaps]).
 /// After the steps, it sends `soak:long-task:<name>` and then blocks the
 /// UI isolate for [forcedBlockMs], so the checks know when a long task
 /// must start. The walk runs the same with no SDK, so the cost runs
 /// measure each SDK against the same work. Returns a stop function.
-void Function() runSoak(String name, int seed, int steps, GoTo go) {
+void Function() runSoak(
+  String name,
+  int seed,
+  int steps,
+  GoTo go, {
+  bool tapWindow = false,
+}) {
   var stopped = false;
   final next = seededRandom(seed);
   unawaited(() async {
@@ -61,9 +69,16 @@ void Function() runSoak(String name, int seed, int steps, GoTo go) {
     if (stopped) return;
     telemetry.action('scenario:$name', {'seed': seed});
     var tab = 'Home';
+    final tapStep = (steps + 1) ~/ 2;
     for (var n = 1; n <= steps && !stopped; n++) {
       await wait(400 + (next() * 800).floor());
       if (stopped) return;
+      if (tapWindow && n == tapStep) {
+        await waitForTaps(name);
+        if (stopped) return;
+        // CI taps a tab and then Home.
+        tab = 'Home';
+      }
       final r = next();
       if (r < 0.4) {
         final others = tabs.where((t) => t != tab).toList();
@@ -91,4 +106,22 @@ void Function() runSoak(String name, int seed, int steps, GoTo go) {
     if (!stopped) telemetry.action('soak:done:$name');
   }());
   return () => stopped = true;
+}
+
+/// Stops the walk until CI made its taps. The mock collector answers this
+/// request when CI tells it that the taps are done, or after a time
+/// limit. A tap at a fixed time could come while the walk changes the
+/// screen: then no widget handled it, and the SDKs had no tap to record.
+/// While the walk waits, the screen is a tab with its tab bar, and no
+/// navigation is in progress. The wait does not use the random numbers,
+/// so the walk of a seed stays the same.
+Future<void> waitForTaps(String name) async {
+  try {
+    await collectorGet(
+      '$controlUrl/fixture/tap-window?name=${Uri.encodeQueryComponent(name)}',
+      timeout: const Duration(seconds: 70),
+    );
+  } catch (_) {
+    // The walk goes on: CI records the taps that it could not make.
+  }
 }

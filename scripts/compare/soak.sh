@@ -19,31 +19,36 @@
 #
 # Usage: soak.sh android|ios <collector dir>
 # Environment:
-#   PROVIDER  none|oodle|reference|both (default both)
+#   PROVIDER  none|oodle|reference|both|sentry|both-sentry (default both).
+#             both is Oodle with the first reference SDK, both-sentry Oodle
+#             with the second (example/lib/telemetry/sentry.dart).
 #   REPLAY    on|off (default on)
 #   LAUNCHES  number of launches (default 10)
 #   SEED      seed of the first launch; launch n uses SEED+n (default 1)
 #   STEPS     steps of each walk (default 12)
 #   ROUND     a label for this run, in the scenario names (default 1)
 #   ORDER     oodle-first|reference-first|alternate: which SDK starts first
-#             with PROVIDER=both (default oodle-first). alternate starts
-#             Oodle first on odd launches and the reference SDK first on
-#             even ones: an app can start either one first, and the SDK
-#             that starts second wraps the HTTP client and the error
-#             handlers of the first.
+#             with PROVIDER=both or both-sentry (default oodle-first).
+#             reference-first starts the launch's reference SDK first.
+#             alternate starts Oodle first on odd launches and the
+#             reference SDK first on even ones: an app can start either
+#             one first, and the SDK that starts second wraps the HTTP
+#             client and the error handlers of the first.
 #   FETCH     http|io|alternate: the HTTP client of the app's requests
 #             (default http, package:http; io is a dart:io HttpClient,
 #             example/lib/network.dart). alternate takes http on launches
 #             1 and 2, io on 3 and 4, and so on:
 #             with ORDER=alternate, each four launches have each order
 #             with each fetch.
-#   TAPS      on|off: CI taps two tabs in each launch, 8 s and 12 s after
-#             the start, with a real touch (tap_label in
-#             scripts/ci/device.sh), and records the taps that it made
-#             (default on)
+#   TAPS      on|off: CI taps two tabs in each launch (a tab, then Home),
+#             with a real touch (tap_label in scripts/ci/device.sh), and
+#             records the taps that it made (default on). The walk stops
+#             at its middle step until the taps are done (the tap window,
+#             example/lib/soak.dart), so a tap does not come while the walk
+#             changes the screen.
 #   SDK_SETTINGS  ci|shipped: the upload and log settings of both SDKs
 #             (example/lib/config.dart, default ci)
-#   REFERENCE_DEBUG  1 starts the reference SDK with its debug log, in the device log
+#   REFERENCE_DEBUG  1 starts the reference SDKs with their debug logs, in the device log
 #   LAUNCHES_FILE  where each launch adds its line (default
 #             <collector dir>/launches.ndjson)
 #   SAMPLE_DIR  iOS: samples the app with macOS `sample` during each walk
@@ -73,18 +78,37 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 # view, and sends its last action 1 s after the last step. The rest is
 # time to start.
 LAUNCH_SECONDS=$((8 + (STEPS * 12 + 9) / 10))
+# With taps, the walk stops at its middle step (TAP_STEP, as in
+# example/lib/soak.dart) until CI made them. After the taps, the launch
+# runs for the steps from TAP_STEP to the end, the last action, the forced
+# block and a margin.
+TAP_STEP=$(((STEPS + 1) / 2))
+AFTER_TAPS_SECONDS=$((4 + ((STEPS - TAP_STEP + 1) * 12 + 9) / 10))
+# How long CI waits for the walk to stop for the taps.
+TAP_WINDOW_WAIT=$((LAUNCH_SECONDS + 20))
 PREFIX="$PROVIDER-$REPLAY-r$ROUND"
 REPLAY_JSON=$([ "$REPLAY" = off ] && echo false || echo true)
 DEBUG_JSON=$([ "${REFERENCE_DEBUG:-0}" = 1 ] && echo true || echo false)
 LAUNCHES_FILE="${LAUNCHES_FILE:-$OUT/launches.ndjson}"
 ENDS=(background return kill)
 
+TAPS_JSON=$([ "$TAPS" = on ] && echo true || echo false)
+
 # set_scenario <name> <seed> [order] [fetch]
 set_scenario() {
   curl -fsS -X POST "$COLLECTOR/fixture/scenario" -d "$(printf \
-    '{"name":"%s","provider":"%s","replay":%s,"seed":%d,"steps":%d,"debug":%s,"settings":"%s","order":"%s","fetch":"%s"}' \
-    "$1" "$PROVIDER" "$REPLAY_JSON" "$2" "$STEPS" "$DEBUG_JSON" "$SDK_SETTINGS" "${3:-oodle-first}" "${4:-http}")" > /dev/null
+    '{"name":"%s","provider":"%s","replay":%s,"seed":%d,"steps":%d,"debug":%s,"settings":"%s","order":"%s","fetch":"%s","taps":%s}' \
+    "$1" "$PROVIDER" "$REPLAY_JSON" "$2" "$STEPS" "$DEBUG_JSON" "$SDK_SETTINGS" "${3:-oodle-first}" "${4:-http}" "$TAPS_JSON")" > /dev/null
 }
+
+# The walk of launch <name> stopped for the taps (tool/mock-collector.mjs
+# writes the request to fixture.ndjson). The grep reads all its input.
+tap_window_open() { grep -F "\"kind\":\"tap-window\",\"scenario\":\"$1\"" "$OUT/fixture.ndjson" > /dev/null 2>&1; }
+# Lets the walk of launch <name> go on.
+close_tap_window() { curl -sS -X POST "$COLLECTOR/fixture/tap-window?name=$1" > /dev/null 2>&1 || true; }
+
+# The process <pid> of the app still runs.
+pid_alive() { [ -n "$1" ] && app_pid | tr ' ' '\n' | grep -x "$1" > /dev/null; }
 
 # The order of the SDKs in launch <n>.
 order_of() {
@@ -121,14 +145,16 @@ sleep_until() {
 TAP_TABS=(Orders Comms More)
 
 # The number of walks of this run that ended and reached the collector,
-# for each SDK that the provider runs. The lowest of them.
+# for each SDK that the provider runs. The lowest of them. The second
+# reference SDK sends the last action of a walk only with a later event
+# or in the replay, so its data cannot tell; FLUSH_WAIT gives it time.
 walks_done() {
   local files=() n min=
   case "$PROVIDER" in
-    oodle) files=("$OUT/events.ndjson") ;;
+    oodle | both-sentry) files=("$OUT/events.ndjson") ;;
     reference) files=("$OUT/reference-events.ndjson") ;;
     both) files=("$OUT/events.ndjson" "$OUT/reference-events.ndjson") ;;
-    none) echo "$LAUNCHES"; return ;;
+    none | sentry) echo "$LAUNCHES"; return ;;
   esac
   for f in "${files[@]}"; do
     n=$(grep -oF "soak:done:soak-$PREFIX-" "$f" 2> /dev/null | wc -l | tr -d ' ')
@@ -170,25 +196,32 @@ for i in $(seq 1 "$LAUNCHES"); do
   taps=
   missed=
   if [ "$TAPS" = on ]; then
-    offset=8
-    for label in "${TAP_TABS[$((i % ${#TAP_TABS[@]}))]}" Home; do
-      sleep_until $((started + offset))
-      if tap_label "$label"; then taps="$taps\"$label\","; else missed="$missed\"$label\","; fi
-      offset=$((offset + 4))
+    # The taps come while the walk waits, on a tab with its tab bar.
+    window=no
+    while [ $((SECONDS - started)) -lt "$TAP_WINDOW_WAIT" ]; do
+      if tap_window_open "$name"; then window=yes; break; fi
+      sleep 0.5
     done
+    for label in "${TAP_TABS[$((i % ${#TAP_TABS[@]}))]}" Home; do
+      if [ "$window" = yes ] && tap_label "$label"; then taps="$taps\"$label\","; else missed="$missed\"$label\","; fi
+      # Time for the app to show the tab of the tap.
+      sleep 1
+    done
+    close_tap_window "$name"
+    end_at=$((SECONDS + AFTER_TAPS_SECONDS))
+    if [ "$end_at" -lt $((started + LAUNCH_SECONDS)) ]; then end_at=$((started + LAUNCH_SECONDS)); fi
+    sleep_until "$end_at"
+  else
+    sleep_until $((started + LAUNCH_SECONDS))
   fi
-  sleep_until $((started + LAUNCH_SECONDS))
   if [ -n "$sampler" ]; then wait "$sampler" || true; fi
   # A killed app is measured before the kill. The other ends are measured
   # after the background, so the work that the SDKs do on the way to the
-  # background counts.
+  # background counts. A process that ended (a crash) has no measures:
+  # each one is empty, and the launch records that the app ended. Without
+  # `|| true`, a measure of a process that is gone stops the script.
   case "$end" in
     kill)
-      cpu=$(cpu_ms "$pid")
-      threads=$(thread_cpu_json "$pid")
-      mem=$(mem_kb "$pid")
-      frames=$(frames_json)
-      kill_app
       ;;
     background | return)
       background_app
@@ -197,22 +230,32 @@ for i in $(seq 1 "$LAUNCHES"); do
         foreground_app
         sleep 5
       fi
-      cpu=$(cpu_ms "$pid")
-      threads=$(thread_cpu_json "$pid")
-      mem=$(mem_kb "$pid")
-      frames=$(frames_json)
       ;;
   esac
-  printf '{"platform":"%s","provider":"%s","replay":"%s","settings":"%s","order":"%s","fetch":"%s","taps":[%s],"taps_missed":[%s],"frames_reset_ms":[%s,%s],"round":"%s","launch":%d,"name":"%s","seed":%d,"end":"%s","start_ms":%s,"cpu_ms":%s,"threads":%s,"mem_kb":%s,"frames":%s}\n' \
+  ended=false
+  pid_alive "$pid" || ended=true
+  cpu=$(cpu_ms "$pid" || true)
+  threads=$(thread_cpu_json "$pid" || true)
+  mem=$(mem_kb "$pid" || true)
+  frames=$(frames_json || true)
+  if [ "$ended" = true ]; then cpu= threads= mem=; fi
+  if [ "$end" = kill ]; then kill_app; fi
+  printf '{"platform":"%s","provider":"%s","replay":"%s","settings":"%s","order":"%s","fetch":"%s","taps":[%s],"taps_missed":[%s],"frames_reset_ms":[%s,%s],"round":"%s","launch":%d,"name":"%s","seed":%d,"end":"%s","start_ms":%s,"cpu_ms":%s,"threads":%s,"mem_kb":%s,"frames":%s,"app_ended":%s}\n' \
     "$PLATFORM" "$PROVIDER" "$REPLAY" "$SDK_SETTINGS" "$order" "$fetch" "${taps%,}" "${missed%,}" "$reset_from" "$reset_to" "$ROUND" "$i" "$name" $((SEED + i)) "$end" \
-    "${START_MS:-null}" "${cpu:-null}" "${threads:-null}" "${mem:-null}" "${frames:-null}" >> "$LAUNCHES_FILE"
-  echo "$name: $order, fetch $fetch, taps [${taps%,}]${missed:+, not made [${missed%,}]}, end $end, start ${START_MS:--} ms, cpu ${cpu:--} ms ${threads:-}, mem ${mem:--} KB"
+    "${START_MS:-null}" "${cpu:-null}" "${threads:-null}" "${mem:-null}" "${frames:-null}" "$ended" >> "$LAUNCHES_FILE"
+  echo "$name: $order, fetch $fetch, taps [${taps%,}]${missed:+, not made [${missed%,}]}, end $end, start ${START_MS:--} ms, cpu ${cpu:--} ms ${threads:-}, mem ${mem:--} KB$([ "$ended" = true ] && echo ', the app ended before the measures')"
 done
 
 # One more start sends what the SDKs saved: the last launch, or one whose
 # send did not finish. Its scenario is not a soak walk.
 set_scenario "flush-$PREFIX" "$SEED"
 start_app
+# The second reference SDK sends what it saved on disk at start, and
+# walks_done() cannot see when it is done: the flush start runs at least
+# this long with it.
+case "$PROVIDER" in
+  sentry | both-sentry) sleep "${FLUSH_WAIT:-20}" ;;
+esac
 for _ in $(seq 1 90); do
   [ "$(walks_done)" -ge "$LAUNCHES" ] && break
   sleep 1

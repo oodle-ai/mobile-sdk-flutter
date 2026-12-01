@@ -20,7 +20,10 @@ Without these settings, the app sends to the mock collector of this
 repository (`node tool/mock-collector.mjs --api-port 4319`).
 
 CI runs the same app as the fixture of its device checks
-(`scripts/ci/`) and of the comparison with the reference SDK
-(`scripts/compare/`). There it also starts the reference SDK
-(`lib/telemetry/reference.dart`), and reads each launch's scenario from the
-mock collector (`lib/scenario.dart`).
+(`scripts/ci/`) and of the comparison with the reference SDKs
+(`scripts/compare/`). There it also starts a reference SDK: the first
+one (`lib/telemetry/reference.dart`) or the second one
+(`lib/telemetry/sentry.dart`). It reads each launch's scenario, which
+chooses the SDKs, from the mock collector (`lib/scenario.dart`). The
+second reference SDK sends to the mock collector by default; set
+`--dart-define=SENTRY_DSN=<DSN>` to send to another server.

@@ -190,10 +190,33 @@ dart format --output=none --set-exit-if-changed . && flutter analyze && flutter 
 - `compare.yml` (each day, `scripts/compare/`) checks parity and cost
   against the reference SDK. Where the two differ and it is not clear
   which is right, do what the reference SDK does, as its data shows.
-  `parity-allowlist.json` explains each known difference.
+  `parity-allowlist.json` explains each known difference; an entry with
+  `"reference": "sentry"` is for the second reference SDK.
+- A second reference SDK (`example/lib/telemetry/sentry.dart`) is a peer
+  of the first: `REFERENCE=sentry scripts/compare/run.sh`, providers
+  `sentry` and `both-sentry`. It has no view or action events. Its
+  actions, taps, screens of replaced routes and HTTP requests are
+  breadcrumbs, which it sends only with a later error or transaction and
+  in the replay. So `parity.mjs` makes those checks info for it, and
+  finds a launch by the tags of its events (`fixture.process`,
+  `fixture.scenario`). Its envelopes arrive at the mock collector on
+  `/api/<project>/envelope/` (`tool/sentry-intake.mjs`, tested by
+  `node --test tool/sentry-intake.test.mjs`). The React Native SDK's copy
+  of the mock collector does not have this part. `scripts/ci/scenarios.sh`
+  also runs the Dart error and the crashes with it next to Oodle, in both
+  orders (`SECOND_REFERENCE=off` skips them).
+- `sentry_flutter` is pinned to 9.x: 10.x needs Flutter 3.44, and the
+  `check (3.38.x)` job resolves the example too.
 - CI shell scripts use `set -euo pipefail`. Do not stop reading a pipe
   early (`head`, `grep -q`): the writer gets SIGPIPE and the script stops
   at random.
+  A measure of a process that is gone (`cpu_ms`, `mem_kb`) fails too:
+  end it with `|| true` where the app can have ended.
+- The CI taps of a soak launch come in a tap window: the walk stops at
+  its middle step (`/fixture/tap-window` of the mock collector) until
+  `soak.sh` made its taps. A tap at a fixed time could come while the
+  walk changed the screen; then no widget handled it, and `taps` failed
+  with no SDK at fault.
 
 ## Release
 

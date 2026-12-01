@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the Fieldwork example (example/) for the CI device runs: the
-# Oodle SDK of this checkout and the reference SDK side by side, so CI
-# checks that both SDKs compile and load in one app. The app reads each
+# Oodle SDK of this checkout and the two reference SDKs side by side, so
+# CI checks that all of them compile and load in one app. The app reads each
 # scenario from the mock collector, so one build serves every run.
 #
 #   android  a release APK for the x86_64 emulator. R8 is on in Flutter
@@ -11,9 +11,9 @@
 #            only for devices. The Dart code runs in JIT mode there, so
 #            the iOS cost numbers are higher than in a release app.
 #
-# Usage: build-example.sh android|ios [none|oodle|reference|both]
+# Usage: build-example.sh android|ios [none|oodle|reference|both|sentry|both-sentry]
 # The provider is the SDKs of a launch whose scenario does not choose
-# them (default both).
+# them (default both: Oodle and the first reference SDK).
 # With REFERENCE_PROBE_APPLICATION_ID, REFERENCE_PROBE_CLIENT_TOKEN and
 # REFERENCE_PROBE_SITE set, the app sends the data of the reference SDK
 # to the reference SDK's own servers with these credentials, with its debug

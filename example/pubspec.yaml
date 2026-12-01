@@ -23,6 +23,12 @@ dependencies:
   datadog_flutter_plugin: 3.7.0
   datadog_tracking_http_client: 3.3.0
   datadog_session_replay: 1.0.0-preview.16
+  # The second reference SDK (lib/telemetry/sentry.dart), for the same
+  # comparison (scripts/compare/ with REFERENCE=sentry). Its session replay,
+  # HTTP client and navigation tracking are in this one package. An exact
+  # version for the same reason. The 10.x line needs Flutter 3.44, and CI
+  # resolves the example on Flutter 3.38 too, so the pin is on 9.x.
+  sentry_flutter: 9.30.2
 
 dev_dependencies:
   flutter_test:

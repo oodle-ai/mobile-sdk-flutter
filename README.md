@@ -505,6 +505,35 @@ Point an emulator at the mock collector with
 `endpoint: 'http://10.0.2.2:4318'` (Android) or `'http://localhost:4318'`
 (iOS simulator). Plain HTTP is accepted only for local and private hosts.
 
+### Compare with other mobile RUM SDKs
+
+The example app also runs two reference SDKs: the first one
+(`example/lib/telemetry/reference.dart`) and a second one
+(`example/lib/telemetry/sentry.dart`). `scripts/compare/run.sh` runs the
+same soak walks with Oodle and one reference SDK in one app (parity),
+then with each SDK alone (cost). The mock collector stores the data of
+all SDKs. Set `REFERENCE` to choose the reference SDK: `reference` (the
+default) or `sentry` (the second one).
+
+```bash
+# An Android emulator or an iOS simulator must run.
+scripts/ci/build-example.sh android both      # or: ios both
+REFERENCE=sentry scripts/compare/run.sh android <apk or .app> /tmp/compare
+
+# Parity only, with 4 launches; or a short cost run only.
+REFERENCE=sentry SKIP_COST=1 PARITY_LAUNCHES=4 scripts/compare/run.sh android <apk> /tmp/compare
+REFERENCE=sentry SKIP_PARITY=1 ROUNDS=3 LAUNCHES=1 scripts/compare/run.sh android <apk> /tmp/compare
+```
+
+The reports are `parity/parity.md` and `cost/cost.md` in the output
+folder. The build for CI is x86_64. On an arm64 emulator (Apple
+silicon), build with `--target-platform android-arm64` and the same
+`--dart-define` values as `build-example.sh`.
+
+In CI, `compare.yml` runs each day with the first reference SDK (replay
+on and off) and with the second one (replay on). Start it by hand with
+the input `reference` to choose the reference SDK.
+
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).

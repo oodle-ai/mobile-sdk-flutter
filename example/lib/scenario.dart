@@ -22,15 +22,18 @@ class Scenario {
     this.debug = false,
     this.settings = SdkSettings.ci,
     this.client = AppClient.http,
+    this.tapWindow = false,
   });
 
   final String name;
 
-  /// True starts the reference SDK before Oodle (`order`:
+  /// True starts the reference SDK of the launch (the first with `both`,
+  /// the second with `both-sentry`) before Oodle (`order`:
   /// `reference-first`).
   final bool referenceFirst;
 
-  /// The SDKs that this start of the app runs. When not set, the build's
+  /// The SDKs that this start of the app runs (`provider`: a
+  /// TelemetryProvider id, config.dart). When not set, the build's
   /// provider.
   final TelemetryProvider? provider;
 
@@ -41,8 +44,8 @@ class Scenario {
   final int seed;
   final int steps;
 
-  /// True starts the reference SDK with its debug log, to find why it
-  /// sends nothing.
+  /// True starts the reference SDKs with their debug logs, to find why
+  /// they send nothing.
   final bool debug;
 
   /// The upload and log settings of both SDKs (config.dart). Default `ci`.
@@ -51,6 +54,10 @@ class Scenario {
   /// The HTTP client of the app's requests (`fetch`: `http`, the
   /// default, or `io`; lib/network.dart).
   final AppClient client;
+
+  /// True stops a soak walk once at its middle step until CI made its
+  /// taps (`taps`: true; lib/soak.dart, scripts/compare/soak.sh).
+  final bool tapWindow;
 
   String get order => referenceFirst ? 'reference-first' : 'oodle-first';
 }
@@ -95,6 +102,7 @@ Future<Scenario> fetchScenario() async {
           ? SdkSettings.shipped
           : SdkSettings.ci,
       client: body['fetch'] == 'io' ? AppClient.io : AppClient.http,
+      tapWindow: body['taps'] == true,
     );
   } catch (_) {
     return noScenario;
@@ -125,7 +133,13 @@ void reportReady(Scenario scenario) {
 /// of the walk. Returns a stop function.
 void Function() runScenario(Scenario scenario, GoTo go) {
   if (scenario.name.startsWith('soak') || scenario.name == garbageScenario) {
-    return runSoak(scenario.name, scenario.seed, scenario.steps, go);
+    return runSoak(
+      scenario.name,
+      scenario.seed,
+      scenario.steps,
+      go,
+      tapWindow: scenario.tapWindow,
+    );
   }
   var stopped = false;
   unawaited(() async {
@@ -134,7 +148,7 @@ void Function() runScenario(Scenario scenario, GoTo go) {
     if (stopped) return;
     telemetry.action('scenario:${scenario.name}', {'order': scenario.order});
 
-    if (scenario.name == 'dart-error') {
+    if (scenario.name.startsWith('dart-error')) {
       // The action above must reach the collector first. A Dart error
       // does not end the app: both SDKs report it, and the app runs on.
       await wait(4000);

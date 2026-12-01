@@ -14,13 +14,29 @@ enum AppClient { http, io }
 AppClient _client = AppClient.http;
 void setAppClient(AppClient value) => _client = value;
 
+/// Wraps each package:http client of the app, or null. The second
+/// reference SDK records requests only through its own client wrapper
+/// (telemetry/sentry.dart), which an app puts around its client. Each
+/// request makes a new client, as `http.get` does, so the dart:io
+/// HttpClient under it is made after every SDK started: an SDK that
+/// records dart:io clients sees the request in either start order.
+http.Client Function(http.Client inner)? _wrapHttpClient;
+void setHttpClientWrapper(http.Client Function(http.Client inner)? value) =>
+    _wrapHttpClient = value;
+
 /// A GET of the app, as its screens make it. Gives the status code, or
 /// throws when the request fails.
 Future<int> appGet(String url) async {
   switch (_client) {
     case AppClient.http:
-      final res = await http.get(Uri.parse(url));
-      return res.statusCode;
+      final inner = http.Client();
+      final client = _wrapHttpClient?.call(inner) ?? inner;
+      try {
+        final res = await client.get(Uri.parse(url));
+        return res.statusCode;
+      } finally {
+        client.close();
+      }
     case AppClient.io:
       final client = HttpClient();
       try {
