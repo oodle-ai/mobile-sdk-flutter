@@ -67,9 +67,7 @@ jobs:
 
   # An app made with the oldest Flutter that the SDK supports builds with
   # the SDK: the Kotlin and Gradle parts of the plugin, which the check
-  # job does not build. The app is new from `flutter create`, because the
-  # example uses the Gradle files of a newer Flutter, which 3.38 cannot
-  # build.
+  # job does not build (scripts/ci/build-oldest.sh).
   build-oldest:
     needs: check
     runs-on: ubuntu-latest
@@ -86,26 +84,7 @@ jobs:
           distribution: zulu
           java-version: 17
       - name: Build a new app with the SDK
-        run: |
-          APP="$RUNNER_TEMP/oldest_app"
-          flutter create --org ai.oodle --platforms android "$APP"
-          cd "$APP"
-          flutter pub add "oodle_flutter:{\"path\":\"$GITHUB_WORKSPACE\"}"
-          cat > lib/main.dart <<'DART'
-          import 'package:flutter/material.dart';
-          import 'package:oodle_flutter/oodle_flutter.dart';
-
-          void main() => OodleRum.runApp(
-                const OodleRumConfig(
-                  instanceId: 'inst',
-                  apiKey: 'key',
-                  endpoint: 'https://inst.collector.oodle.ai',
-                  service: 'oldest',
-                ),
-                () => runApp(const OodleRumApp(child: MaterialApp(home: Text('ok')))),
-              );
-          DART
-          flutter build apk --debug --target-platform android-x64
+        run: scripts/ci/build-oldest.sh "$RUNNER_TEMP/oldest_app"
 
   # The Fieldwork example (example/) is built with this SDK and the
   # reference SDK. It is then started on an emulator or simulator against
