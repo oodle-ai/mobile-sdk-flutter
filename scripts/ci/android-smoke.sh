@@ -7,9 +7,11 @@
 set -euo pipefail
 APK="${1:?apk}"
 OUT="${2:?collector dir}"
-PKG=ai.oodle.oodle_rum_flutter_example
+PLATFORM=android
+. "$(dirname "$0")/device.sh"
 
 adb install -r "$APK"
+wait_for_network
 adb logcat -c
 adb shell am start -W -n "$PKG/.MainActivity"
 # Start-up plus the autopilot, which ends on Home.
