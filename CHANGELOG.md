@@ -1,26 +1,5 @@
 # Changelog
 
-## Unreleased
-
-- The Android part builds in apps that use the Android Gradle plugin 8,
-  such as apps made with Flutter 3.38. Before, only AGP 9 apps could
-  build it. Its build file is Groovy now (`android/build.gradle`).
-- The SDK records each error that reaches the `onError` of
-  `OodleRum.runApp`, then calls `onError`. Before, these errors were not
-  recorded. An error that the app's `FlutterError.onError` passes on to
-  the zone is recorded once.
-- Flutter errors that Flutter marks as silent, such as an image that did
-  not load, are not recorded. `reportSilentFlutterErrors: true` records
-  them.
-- `OodleRum.trackIsolateErrors(isolate)` records the uncaught errors of
-  an isolate that the app started with `Isolate.spawn`.
-- Each view gets a load time: the time to its first frame.
-  `reportViewLoaded` replaces it with the time of the call.
-- `SessionReplayConfig.privacyByWidgetType` sets a replay privacy level
-  for each use of a widget type.
-- A body that fails with 429 or 5xx waits for the `Retry-After` of the
-  answer (at most 10 minutes) when it is longer than the backoff.
-
 ## 0.1.0
 
 The first version. It is a port of the Oodle React Native SDK: it sends
@@ -38,7 +17,8 @@ React Native apps.
   route of a navigator.
 - Flutter 3.38 or later, Android API level 24 or later, iOS 15.0 or
   later. The iOS plugin builds with CocoaPods and with Swift Package
-  Manager.
+  Manager. The Android plugin builds with the Android Gradle plugin 8
+  and 9.
 
 ### Sessions and views
 
@@ -47,7 +27,8 @@ React Native apps.
   app, a Dart error) starts a session. Each launch starts a session of
   its own, linked to the last one (`session_previous_id`).
 - A view is sent as numbered updates, with its time spent, its load
-  time (`OodleRum.reportViewLoaded`) and its vitals: frame rate, slow and
+  time (the time to its first frame, or the time of
+  `OodleRum.reportViewLoaded`) and its vitals: frame rate, slow and
   frozen frames from Flutter's frame timings, and memory and CPU from
   native code. A return to the app goes on with the view that it left.
 - `OodleRum.reportAppFullyDisplayed` gives the time to full display of a
@@ -66,7 +47,12 @@ React Native apps.
 ### Errors and crashes
 
 - Flutter errors and uncaught Dart errors, through the handlers that the
-  app set before. Errors that the app reports with `OodleRum.addError`.
+  app set before, and the errors that reach the `onError` of
+  `OodleRum.runApp`. Errors that the app reports with
+  `OodleRum.addError`. Flutter errors that Flutter marks as silent are
+  left out unless `reportSilentFlutterErrors` is on.
+- `OodleRum.trackIsolateErrors` records the uncaught errors of an
+  isolate from `Isolate.spawn`.
 - `debugPrint` lines, and `print` lines with error or warning words, as
   console events.
 - Android: uncaught JVM exceptions, and from Android 11 native crashes
@@ -100,7 +86,8 @@ React Native apps.
   addresses) are masked at every level. Images, platform views and web
   views are placeholder boxes.
 - `OodlePrivacy` sets the privacy of a subtree: `hidden`, `mask` or
-  `allow`. Tap names and positions follow the same rules.
+  `allow`, and `privacyByWidgetType` sets it for each use of a widget
+  type. Tap names and positions follow the same rules.
 
 ### Sending
 
@@ -110,8 +97,9 @@ React Native apps.
 - No event is lost offline or after a crash, and none is sent twice:
   each body has an id (`X-Oodle-Batch-Id`) that stays the same on every
   send and across restarts. The outbox on disk is removed only when its
-  bodies have answers. On iOS the SDK asks for background time to finish
-  its uploads.
+  bodies have answers. A failed body waits for the `Retry-After` of the
+  answer. On iOS the SDK asks for background time to finish its
+  uploads.
 - SDK files are kept out of device backups.
 - User, tags, feature flags, tracking consent (`granted`, `pending`,
   `notGranted`), session sampling and `beforeSend`.
