@@ -38,6 +38,7 @@ export REPLAY
 
 if [ "$PLATFORM" = android ]; then
   adb install -r "$APP" > /dev/null
+  wait_for_network
   adb logcat -c || true
   trap 'stop_collector; adb logcat -d > "$OUT/logcat.txt" 2> /dev/null || true' EXIT
 else

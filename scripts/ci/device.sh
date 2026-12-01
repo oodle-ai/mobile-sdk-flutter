@@ -18,6 +18,19 @@ if [ "$PLATFORM" = android ]; then
     START_MS=$(adb shell am start -W -n "$PKG/.MainActivity" | tr -d '\r' | awk -F': ' '/^TotalTime/ { print $2 }')
   }
   kill_app() { adb shell am force-stop "$PKG"; }
+  # Waits until the emulator has a route to the host (10.0.2.2), at most
+  # 60 s. The emulator can finish its boot before its network is up. A
+  # request in that window fails with "Network is unreachable": the app's
+  # first API request then has no response and no trace, and the checks
+  # fail for a reason that is not the SDK's.
+  wait_for_network() {
+    for _ in $(seq 1 60); do
+      adb shell ip route get 10.0.2.2 > /dev/null 2>&1 && return 0
+      sleep 1
+    done
+    echo "The emulator has no route to the host after 60 s."
+    return 1
+  }
   background_app() { adb shell input keyevent KEYCODE_HOME; }
   foreground_app() { adb shell am start -n "$PKG/.MainActivity" > /dev/null; }
   # Ends the app and removes what it saved, the outboxes of both SDKs too.

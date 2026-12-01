@@ -149,10 +149,18 @@ crash_run() {
   # system proxy lookup for it can take about 30 s, on top of the upload
   # delay of the reference SDK. The second reference SDK can send the crash
   # before the app ends, so its check takes both names.
+  local what="the reference SDK crash report of $name" check=reference_crash arg="after-$name"
   if [ "$provider" = both-sentry ]; then
-    wait_for "the second reference SDK crash report of $name" 90 sentry_crash_of "$name" || true
-  else
-    wait_for "the reference SDK crash report of $name" 90 reference_crash "after-$name" || true
+    what="the second reference SDK crash report of $name" check=sentry_crash_of arg="$name"
+  fi
+  if ! wait_for "$what" 90 "$check" "$arg"; then
+    # A reference SDK does not always send the crash that it found in the
+    # first launch after it: on iOS it can still hold the report when the
+    # next scenario ends the app. One more launch, with the same name,
+    # lets it send what it holds. A crash that it did not record is still
+    # missing after it.
+    start_app
+    wait_for "$what (second launch)" 90 "$check" "$arg" || true
   fi
   echo "$name" >> "$RAN"
 }
