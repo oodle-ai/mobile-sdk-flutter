@@ -14,10 +14,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The package on the oldest Flutter that it supports and on the newest.
+  # The package on the oldest Flutter that it supports, on the newest,
+  # and on the beta channel. The SDK reads Flutter's widget and render
+  # trees (taps, replay), so a change there can break it; the beta run
+  # shows it before the change reaches a stable release. A beta failure
+  # does not fail the workflow.
   check:
     name: check (${{ matrix.flutter }})
     runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.channel == 'beta' }}
     strategy:
       fail-fast: false
       matrix:
@@ -28,13 +33,18 @@ jobs:
         include:
           - flutter: 3.38.x
             version: 3.38.x
+            channel: stable
           - flutter: stable
             version: ''
+            channel: stable
+          - flutter: beta
+            version: ''
+            channel: beta
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
-          channel: stable
+          channel: ${{ matrix.channel }}
           flutter-version: ${{ matrix.version }}
           cache: true
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -54,6 +64,30 @@ jobs:
       # The mock collector's parser of the second reference SDK's uploads.
       - run: node --test tool/sentry-intake.test.mjs
       - run: flutter pub publish --dry-run
+
+  # The example compiles on the oldest Flutter that the SDK supports: the
+  # Kotlin and Gradle parts of the plugin, which the check job does not
+  # build.
+  build-oldest:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          flutter-version: 3.38.x
+          cache: true
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: zulu
+          java-version: 17
+      - name: Build the example APK
+        working-directory: example
+        run: |
+          flutter pub get
+          flutter build apk --debug --target-platform android-x64
 
   # The Fieldwork example (example/) is built with this SDK and the
   # reference SDK. It is then started on an emulator or simulator against
@@ -79,8 +113,11 @@ jobs:
           distribution: zulu
           java-version: 17
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      # Obfuscated, as many store builds are.
       - name: Build release APK
         run: scripts/ci/build-example.sh android both
+        env:
+          OBFUSCATE: '1'
       # The Flutter build writes gradlew, so this step comes after it.
       - name: Run the Kotlin unit tests
         working-directory: example/android

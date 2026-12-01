@@ -227,6 +227,35 @@ void main() {
     expect(pendingCounts().retries, 0);
   });
 
+  test('waits for the Retry-After of the answer when it is longer', () async {
+    retryRandom = () => 1;
+    collector.status = 503;
+    collector.retryAfter = '30';
+    enqueue('events', {'n': 1});
+    flush();
+    await time.advance(0);
+    expect(collector.sent, hasLength(1));
+    collector.status = 202;
+    collector.retryAfter = null;
+    await time.advance(29999);
+    expect(collector.sent, hasLength(1));
+    await time.advance(1);
+    expect(collector.sent, hasLength(2));
+    expect(pendingCounts().retries, 0);
+  });
+
+  test('reads Retry-After as seconds or a date, within a limit', () {
+    const now = 1700000000000;
+    expect(retryAfterMs('5', now), 5000);
+    expect(retryAfterMs(' 5 ', now), 5000);
+    expect(retryAfterMs('Tue, 14 Nov 2023 22:13:30 GMT', now), 10000);
+    // A wrong header must not stop the sends for hours.
+    expect(retryAfterMs('86400', now), 10 * 60 * 1000);
+    for (final bad in [null, '', '0', '-3', 'soon', 'Tue, 14 Nov 2023']) {
+      expect(retryAfterMs(bad, now), isNull, reason: '$bad');
+    }
+  });
+
   test('spreads retry delays between half and all of the exponential step', () {
     expect(retryDelayMs(1, () => 0), 500);
     expect(retryDelayMs(1, () => 1), 1000);

@@ -44,6 +44,11 @@ An app release is the only way to fix a shipped SDK, so the transport
 - Only answers from the collector (429, 5xx) count toward the retry
   limit. A send that cannot reach the collector backs off and tries
   again until the body is too old: a phone can be offline for hours.
+  After a 429 or 5xx the body waits for the `Retry-After` of the answer
+  when it is longer than the backoff. The collector sends one when
+  another send of the same batch id is still being stored; a send
+  before then gets the same answer. The wait has a limit, so a wrong
+  header cannot stop the sends for hours.
 - Every body has an id (`X-Oodle-Batch-Id`) that stays the same on every
   send and across restarts. A body is sent again when its answer was
   lost, and the collector stores a body with one id once.
@@ -181,11 +186,17 @@ dart format --output=none --set-exit-if-changed . && flutter analyze && flutter 
 (cd example/android && ./gradlew :oodle_flutter:testDebugUnitTest)  # Kotlin tests
 ```
 
-- `ci.yml` runs these checks (not the Kotlin tests) on Flutter 3.38 and
-  stable, and `flutter pub publish --dry-run`. Then it builds the example
-  with this SDK and the reference SDK, and runs it on an Android emulator
-  and an iOS simulator against the mock collector: a smoke run, then the
-  scenarios of `scripts/ci/`. The app reads each scenario from the mock
+- `ci.yml` runs these checks on Flutter 3.38, stable and beta, and
+  `flutter pub publish --dry-run`. A beta failure does not fail the
+  workflow: it is the warning that a Flutter change breaks the SDK, which
+  reads the widget and render trees. `build-oldest` builds the example
+  APK on Flutter 3.38, for the Kotlin and Gradle parts. Then it builds the
+  example with this SDK and the reference SDK, and runs it on an Android
+  emulator and an iOS simulator against the mock collector: a smoke run,
+  then the scenarios of `scripts/ci/`. The Android job also runs the
+  Kotlin tests. Its APK is obfuscated (`OBFUSCATE=1`), so code that reads
+  class names (`runtimeType`) must work with other names. The checks of
+  the runs read messages and labels, never Dart type names. The app reads each scenario from the mock
   collector, so a new scenario needs no native change.
 - `compare.yml` (each day, `scripts/compare/`) checks parity and cost
   against the reference SDK. Where the two differ and it is not clear

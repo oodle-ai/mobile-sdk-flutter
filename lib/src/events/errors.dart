@@ -116,9 +116,41 @@ void addError(
   emit(data);
 }
 
+/// Records an uncaught error of another isolate. The isolate sends only
+/// the text of the error and of its stack, not the error object.
+void addIsolateError(String text, String stack) {
+  if (!(getConfig()?.trackErrors ?? false)) return;
+  emit({
+    'event_type': 'error',
+    'exception_message': _clip(
+      text.isEmpty ? 'IsolateError' : text,
+      _maxMessageChars,
+    ),
+    'exception_type': 'IsolateError',
+    'exception_stacktrace': _clip(stack, _maxStackChars),
+    'error_source': ErrorSource.source,
+    'error_is_crash': 0,
+    'error_handling': 'unhandled',
+  });
+}
+
 // --- Global handlers ---
 
 bool _errorTrackingInstalled = false;
+
+/// The last error that a global handler recorded, with its stack. An app
+/// handler can pass that error on to the zone (`Zone.handleUncaughtError`)
+/// and so to the zone handler of `OodleRum.runApp`, which then does not
+/// record it again.
+Object? _lastRecorded;
+StackTrace? _lastRecordedStack;
+
+void _recordGlobal(Object error, StackTrace? stack) {
+  _lastRecorded = error;
+  _lastRecordedStack = stack;
+  addError(error, stackTrace: stack, source: ErrorSource.source);
+}
+
 FlutterExceptionHandler? _previousFlutterHandler;
 FlutterExceptionHandler? _ourFlutterHandler;
 bool Function(Object, StackTrace)? _previousPlatformHandler;
@@ -129,9 +161,15 @@ bool Function(Object, StackTrace)? _ourPlatformHandler;
 /// those console lines are not.
 bool _inErrorHandler = false;
 
+bool _skipSilent(FlutterErrorDetails details) =>
+    details.silent && !(getConfig()?.reportSilentFlutterErrors ?? false);
+
 void _onFlutterError(FlutterErrorDetails details) {
   // An SDK failure here must never stop the app's own handler.
-  guardVoid(() => addError(details, source: ErrorSource.source));
+  guardVoid(() {
+    if (_skipSilent(details)) return;
+    _recordGlobal(details.exception, details.stack);
+  });
   final next = _previousFlutterHandler;
   if (next == null) return;
   _inErrorHandler = true;
@@ -145,13 +183,28 @@ void _onFlutterError(FlutterErrorDetails details) {
 }
 
 bool _onPlatformError(Object error, StackTrace stack) {
-  guardVoid(
-    () => addError(error, stackTrace: stack, source: ErrorSource.source),
-  );
+  guardVoid(() => _recordGlobal(error, stack));
   final next = _previousPlatformHandler;
   // unguarded: the app's handler. Without one, false keeps the default
   // handling of the error.
   return next == null ? false : next(error, stack);
+}
+
+/// Records an error that reached the zone handler of `OodleRum.runApp`.
+/// Such an error does not reach the global handlers. An error that a
+/// global handler recorded and the app passed on to the zone is not
+/// recorded again.
+void recordZoneError(Object error, StackTrace stack) {
+  if (!(getConfig()?.trackErrors ?? false)) return;
+  final seen = _lastRecorded;
+  if (seen != null &&
+      identical(seen, error) &&
+      (identical(_lastRecordedStack, stack) || _lastRecordedStack == null)) {
+    _lastRecorded = null;
+    _lastRecordedStack = null;
+    return;
+  }
+  addError(error, stackTrace: stack, source: ErrorSource.source);
 }
 
 /// Chains the Flutter and the platform error handlers. The handlers that
@@ -398,4 +451,6 @@ void resetErrors() {
   uninstallConsoleTracking();
   _inConsole = false;
   _inErrorHandler = false;
+  _lastRecorded = null;
+  _lastRecordedStack = null;
 }

@@ -2,6 +2,7 @@
 // ignore_for_file: avoid_print
 import 'dart:async';
 import 'dart:convert';
+import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -16,12 +17,17 @@ import 'package:oodle_flutter/src/rum.dart';
 import 'support/fake_core.dart';
 import 'support/rum_harness.dart';
 
-OodleRumConfig configWith({bool trackConsole = false}) => OodleRumConfig(
+OodleRumConfig configWith({
+  bool trackConsole = false,
+  bool trackErrors = false,
+  bool reportSilentFlutterErrors = false,
+}) => OodleRumConfig(
   instanceId: 'inst',
   apiKey: 'key',
   endpoint: 'https://inst.collector.oodle.ai',
   service: 'fieldwork',
-  trackErrors: false,
+  trackErrors: trackErrors,
+  reportSilentFlutterErrors: reportSilentFlutterErrors,
   trackResources: false,
   trackConsole: trackConsole,
   sessionReplay: SessionReplayConfig.disabled,
@@ -173,6 +179,102 @@ void main() {
       FlutterError.onError = appHandler;
       uninstallErrorTracking();
       expect(FlutterError.onError, appHandler);
+    });
+  });
+
+  group('with trackErrors', () {
+    late RumHarness h;
+    final savedFlutter = FlutterError.onError;
+    tearDown(() async {
+      resetErrors();
+      FlutterError.onError = savedFlutter;
+      await h.dispose();
+    });
+
+    Future<void> start({bool silent = false}) async {
+      FlutterError.onError = (_) {};
+      h = await startRum(
+        config: configWith(
+          trackErrors: true,
+          reportSilentFlutterErrors: silent,
+        ),
+      );
+      // An error is activity, but the test keeps one session for all.
+      views.startView('home');
+    }
+
+    test('a silent Flutter error is not recorded by default', () async {
+      await start();
+      FlutterError.reportError(
+        FlutterErrorDetails(exception: StateError('image'), silent: true),
+      );
+      FlutterError.reportError(
+        FlutterErrorDetails(exception: StateError('layout')),
+      );
+      await h.settle();
+      expect(h.events('error').map((e) => e['exception_message']), [
+        'Bad state: layout',
+      ]);
+    });
+
+    test('reportSilentFlutterErrors records silent errors', () async {
+      await start(silent: true);
+      FlutterError.reportError(
+        FlutterErrorDetails(exception: StateError('image'), silent: true),
+      );
+      await h.settle();
+      expect(h.events('error').single['exception_message'], 'Bad state: image');
+    });
+
+    test('an error of the zone handler is recorded once', () async {
+      await start();
+      // The app passes Flutter errors on to its zone, as many apps do;
+      // the zone handler of runApp then sees the same error.
+      final forwarded = <Object>[];
+      // The app's handler is set before the SDK's, which calls it.
+      uninstallErrorTracking();
+      FlutterError.onError = (d) {
+        forwarded.add(d.exception);
+        recordZoneError(d.exception, d.stack ?? StackTrace.empty);
+      };
+      installErrorTracking();
+      final stack = StackTrace.current;
+      FlutterError.reportError(
+        FlutterErrorDetails(exception: StateError('build'), stack: stack),
+      );
+      recordZoneError(StateError('zone only'), StackTrace.current);
+      await h.settle();
+      expect(forwarded, hasLength(1));
+      expect(h.events('error').map((e) => e['exception_message']), [
+        'Bad state: build',
+        'Bad state: zone only',
+      ]);
+      expect(h.events('error').map((e) => e['error_handling']).toSet(), {
+        'unhandled',
+      });
+    });
+
+    test('an uncaught error of a spawned isolate is recorded', () async {
+      await start();
+      final isolate = await Isolate.spawn(
+        _throwInIsolate,
+        null,
+        paused: true,
+        errorsAreFatal: true,
+      );
+      OodleRum.trackIsolateErrors(isolate);
+      final exit = ReceivePort();
+      isolate.addOnExitListener(exit.sendPort);
+      isolate.resume(isolate.pauseCapability!);
+      await exit.first.timeout(const Duration(seconds: 20));
+      // The error message comes before the exit message.
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await h.settle();
+      final e = h.events('error').single;
+      expect(e['exception_type'], 'IsolateError');
+      expect(e['exception_message'], 'Bad state: in the isolate');
+      expect(e['exception_stacktrace'], contains('_throwInIsolate'));
+      expect(e['error_handling'], 'unhandled');
     });
   });
 
@@ -357,4 +459,8 @@ void runZonedPrints(List<String> lines, void Function() body) {
         ),
       )
       .run(body);
+}
+
+void _throwInIsolate(Object? _) {
+  throw StateError('in the isolate');
 }

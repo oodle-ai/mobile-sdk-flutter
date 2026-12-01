@@ -65,6 +65,28 @@ void main() {
     expect(privacyLevelOf(elementOf(tester, self)), PrivacyLevel.hidden);
   });
 
+  testWidgets('a rule for a widget type sets the level of its subtree', (
+    tester,
+  ) async {
+    const inside = Key('inside');
+    const rules = {_Secret: PrivacyLevel.hidden};
+    await tester.pumpWidget(const _Secret(child: SizedBox(key: inside)));
+    final element = elementOf(tester, inside);
+    expect(privacyLevelOf(element), isNull);
+    expect(
+      widgetPrivacyLevel(const _Secret(child: SizedBox()), rules),
+      PrivacyLevel.hidden,
+    );
+    expect(widgetPrivacyLevel(const SizedBox(), rules), isNull);
+    expect(
+      widgetPrivacyLevel(
+        const OodlePrivacy(level: PrivacyLevel.allow, child: SizedBox()),
+        rules,
+      ),
+      PrivacyLevel.allow,
+    );
+  });
+
   testWidgets('a lookup never throws, also for an element that left the tree', (
     tester,
   ) async {
@@ -86,4 +108,13 @@ void main() {
     expect(privacyLevelName(PrivacyLevel.mask), 'mask');
     expect(privacyLevelName(PrivacyLevel.allow), 'allow');
   });
+}
+
+class _Secret extends StatelessWidget {
+  const _Secret({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => child;
 }

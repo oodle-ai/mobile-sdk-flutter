@@ -1,6 +1,7 @@
 import 'dart:io' show Platform;
 
 import 'logger.dart';
+import 'privacy.dart';
 
 /// The batch flush interval when the app does not set one.
 const int defaultFlushIntervalMs = 15000;
@@ -59,6 +60,7 @@ class SessionReplayConfig {
     this.imagePrivacy = ImagePrivacy.maskAll,
     this.touchPrivacy = TouchPrivacy.show,
     this.startRecordingImmediately = true,
+    this.privacyByWidgetType = const {},
   });
 
   /// Replay turned off.
@@ -84,6 +86,14 @@ class SessionReplayConfig {
 
   /// When false, recording waits for `OodleSessionReplay.start()`.
   final bool startRecordingImmediately;
+
+  /// A privacy level for each use of a widget type, as if each one were
+  /// in an `OodlePrivacy` of that level: `{CardNumberField:
+  /// PrivacyLevel.hidden}`. The type must be the exact type of the
+  /// widget (a subtype does not match). An `OodlePrivacy` inside the
+  /// widget sets the level of its own subtree. Tap names follow the same
+  /// levels.
+  final Map<Type, PrivacyLevel> privacyByWidgetType;
 }
 
 /// Called for each event before it is queued. Return the event (changed
@@ -105,6 +115,7 @@ class OodleRumConfig {
     this.useSemanticsLabel = true,
     this.trackResources = true,
     this.trackErrors = true,
+    this.reportSilentFlutterErrors = false,
     this.trackConsole = true,
     this.allowedTracingUrls = const [],
     this.traceSampleRate = 100,
@@ -155,6 +166,12 @@ class OodleRumConfig {
 
   /// Record Flutter and Dart errors.
   final bool trackErrors;
+
+  /// Record the Flutter errors that Flutter marks as silent
+  /// (`FlutterErrorDetails.silent`), such as an image that did not load.
+  /// Flutter does not print them in release builds, and most are not
+  /// bugs of the app.
+  final bool reportSilentFlutterErrors;
 
   /// Record `print` lines with error or warning words, and
   /// `debugPrint` lines, as console events.
@@ -214,6 +231,7 @@ class ResolvedConfig {
     required this.useSemanticsLabel,
     required this.trackResources,
     required this.trackErrors,
+    required this.reportSilentFlutterErrors,
     required this.trackConsole,
     required this.tracingUrls,
     required this.traceSampleRate,
@@ -243,6 +261,7 @@ class ResolvedConfig {
   final bool useSemanticsLabel;
   final bool trackResources;
   final bool trackErrors;
+  final bool reportSilentFlutterErrors;
   final bool trackConsole;
   final List<ResolvedTracingUrl> tracingUrls;
   final double traceSampleRate;
@@ -417,6 +436,7 @@ String Function() platformOS = () {
     useSemanticsLabel: input.useSemanticsLabel,
     trackResources: input.trackResources,
     trackErrors: input.trackErrors,
+    reportSilentFlutterErrors: input.reportSilentFlutterErrors,
     trackConsole: input.trackConsole,
     tracingUrls: _resolveTracing(input.allowedTracingUrls),
     traceSampleRate: _rate(input.traceSampleRate, 100),
@@ -436,6 +456,7 @@ String Function() platformOS = () {
       imagePrivacy: ImagePrivacy.maskAll,
       touchPrivacy: r.touchPrivacy,
       startRecordingImmediately: r.startRecordingImmediately,
+      privacyByWidgetType: Map.unmodifiable(r.privacyByWidgetType),
     ),
     flushIntervalMs: input.flushIntervalMs >= 1000
         ? input.flushIntervalMs

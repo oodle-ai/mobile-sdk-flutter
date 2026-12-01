@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 
+import '../core/config.dart';
 import '../core/guard.dart';
 import '../core/privacy.dart';
 
@@ -31,20 +32,33 @@ class OodlePrivacy extends StatelessWidget {
   Widget build(BuildContext context) => child;
 }
 
-/// The level of the nearest `OodlePrivacy` above [element], or of
-/// [element] itself, or null.
+/// The level that [widget] sets for its subtree: the level of an
+/// `OodlePrivacy`, or of a rule in [rules]
+/// (`SessionReplayConfig.privacyByWidgetType`), or null.
+PrivacyLevel? widgetPrivacyLevel(Widget widget, Map<Type, PrivacyLevel> rules) {
+  if (widget is OodlePrivacy) return widget.level;
+  return rules.isEmpty ? null : rules[widget.runtimeType];
+}
+
+/// The rules of the current configuration.
+Map<Type, PrivacyLevel> privacyRules() =>
+    getConfig()?.replay.privacyByWidgetType ?? const {};
+
+/// The level of the nearest `OodlePrivacy` (or widget with a rule) above
+/// [element], or of [element] itself, or null.
 PrivacyLevel? privacyLevelOf(Element element) {
   return guard<PrivacyLevel?>(() {
     // An element that left the tree has no widget and no ancestors.
     if (!element.mounted) return null;
-    final own = element.widget;
-    if (own is OodlePrivacy) return own.level;
+    final rules = privacyRules();
+    final own = widgetPrivacyLevel(element.widget, rules);
+    if (own != null) return own;
     PrivacyLevel? found;
     var depth = 0;
     element.visitAncestorElements((ancestor) {
-      final widget = ancestor.widget;
-      if (widget is OodlePrivacy) {
-        found = widget.level;
+      final level = widgetPrivacyLevel(ancestor.widget, rules);
+      if (level != null) {
+        found = level;
         return false;
       }
       return ++depth < _maxPrivacyDepth;
