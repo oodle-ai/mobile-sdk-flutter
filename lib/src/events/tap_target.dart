@@ -86,6 +86,12 @@ const int _ownerLookupDepth = 12;
 /// or a `Tooltip` still names it: they wrap the widget from outside.
 const int _aboveTargetDepth = 3;
 
+/// Levels above the target where a wrapper still names it while each
+/// element holds only the one below it. A widget between the wrapper and
+/// the target, such as a `Material` or a `Card`, builds many elements of
+/// its own.
+const int _wrapperDepth = 24;
+
 /// Generic widgets that say nothing in the widget path.
 const Set<String> _genericNames = {
   'Actions',
@@ -452,6 +458,12 @@ Element? _elementOf(Element root, RenderObject target, RenderObject rootBox) {
   return found;
 }
 
+int _childCount(Element e) {
+  var n = 0;
+  e.visitChildElements((_) => n++);
+  return n;
+}
+
 String _typeName(Widget w) {
   try {
     final s = w.runtimeType.toString();
@@ -530,12 +542,22 @@ TapTarget? resolveTapTarget(
   final target = chain[at];
 
   // Names set from outside: on the path below the target, or a few
-  // levels above it.
+  // levels above it. Above that, a wrapper names the target only while each
+  // element holds only the target: an element with more children holds
+  // other widgets too, and its label names the group.
   var explicitName = '';
   var pathLabel = '';
   var tooltip = '';
   final names = <String>[];
-  final limit = at + _aboveTargetDepth;
+  var wrapperTop = at;
+  while (wrapperTop + 1 < chain.length &&
+      wrapperTop + 1 - at <= _wrapperDepth &&
+      _childCount(chain[wrapperTop + 1]) == 1) {
+    wrapperTop++;
+  }
+  final limit = wrapperTop > at + _aboveTargetDepth
+      ? wrapperTop
+      : at + _aboveTargetDepth;
   for (var i = 0; i < chain.length && i <= limit; i++) {
     final w = chain[i].widget;
     if (explicitName.isEmpty && w is OodleActionName) {

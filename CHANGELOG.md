@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- A semantics label, tooltip or `OodleActionName` that wraps a tap target
+  names it also when a `Material` or a `Card` is between them. A list card
+  with a semantics label above its `InkWell` was named `InkWell(unknown)`.
+  A label above an element that holds other widgets too names that group,
+  so it does not name each target in it.
+
 ## 0.1.0
 
 The first version. It is a port of the Oodle React Native SDK: it sends
