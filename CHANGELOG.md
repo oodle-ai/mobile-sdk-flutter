@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The Android part builds in apps that use the Android Gradle plugin 8,
+  such as apps made with Flutter 3.38. Before, only AGP 9 apps could
+  build it. Its build file is Groovy now (`android/build.gradle`).
 - The SDK records each error that reaches the `onError` of
   `OodleRum.runApp`, then calls `onError`. Before, these errors were not
   recorded. An error that the app's `FlutterError.onError` passes on to
