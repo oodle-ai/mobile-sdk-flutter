@@ -1,5 +1,5 @@
 import 'package:flutter/widgets.dart';
-import 'package:oodle_rum_flutter/oodle_rum_flutter.dart';
+import 'package:oodle_flutter/oodle_flutter.dart';
 
 import '../config.dart';
 import '../model.dart';

@@ -1,1 +1,1 @@
-rootProject.name = "oodle_rum_flutter"
+rootProject.name = "oodle_flutter"

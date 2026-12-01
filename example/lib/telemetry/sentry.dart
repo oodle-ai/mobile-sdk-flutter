@@ -9,7 +9,7 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/widgets.dart';
-import 'package:oodle_rum_flutter/oodle_rum_flutter.dart' show OodlePrivacy;
+import 'package:oodle_flutter/oodle_flutter.dart' show OodlePrivacy;
 import 'package:sentry_flutter/sentry_flutter.dart';
 
 import '../config.dart';

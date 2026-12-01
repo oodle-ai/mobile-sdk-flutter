@@ -1,8 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:oodle_rum_flutter/src/core/config.dart';
-import 'package:oodle_rum_flutter/src/core/clock.dart';
-import 'package:oodle_rum_flutter/src/events/longtasks.dart';
-import 'package:oodle_rum_flutter/src/events/views.dart' as views;
+import 'package:oodle_flutter/src/core/config.dart';
+import 'package:oodle_flutter/src/core/clock.dart';
+import 'package:oodle_flutter/src/events/longtasks.dart';
+import 'package:oodle_flutter/src/events/views.dart' as views;
 
 import 'support/rum_harness.dart';
 

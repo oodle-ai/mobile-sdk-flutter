@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:oodle_rum_flutter/src/core/config.dart';
+import 'package:oodle_flutter/src/core/config.dart';
 
 const OodleRumConfig base = OodleRumConfig(
   instanceId: 'inst',

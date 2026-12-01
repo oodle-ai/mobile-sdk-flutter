@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:oodle_rum_flutter/src/core/native.dart';
-import 'package:oodle_rum_flutter/src/events/vitals.dart';
+import 'package:oodle_flutter/src/core/native.dart';
+import 'package:oodle_flutter/src/events/vitals.dart';
 
 import 'support/fake_core.dart';
 import 'support/rum_harness.dart';

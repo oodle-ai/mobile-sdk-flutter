@@ -97,7 +97,7 @@ React Native apps.
 
 ### Stack traces
 
-- `dart run oodle_rum_flutter:upload` uploads the R8 mapping and the
+- `dart run oodle_flutter:upload` uploads the R8 mapping and the
   Dart symbol files of a release build (`--r8-mapping`,
   `--dart-symbols`), so Oodle shows errors with source locations.
 

@@ -1,10 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:oodle_rum_flutter/src/core/config.dart';
-import 'package:oodle_rum_flutter/src/core/consent.dart';
-import 'package:oodle_rum_flutter/src/core/session.dart';
-import 'package:oodle_rum_flutter/src/core/telemetry.dart';
-import 'package:oodle_rum_flutter/src/core/transport.dart';
-import 'package:oodle_rum_flutter/src/events/emit.dart';
+import 'package:oodle_flutter/src/core/config.dart';
+import 'package:oodle_flutter/src/core/consent.dart';
+import 'package:oodle_flutter/src/core/session.dart';
+import 'package:oodle_flutter/src/core/telemetry.dart';
+import 'package:oodle_flutter/src/core/transport.dart';
+import 'package:oodle_flutter/src/events/emit.dart';
 
 import 'support/rum_harness.dart';
 

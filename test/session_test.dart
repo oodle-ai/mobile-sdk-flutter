@@ -1,11 +1,11 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:oodle_rum_flutter/src/core/config.dart';
-import 'package:oodle_rum_flutter/src/core/context.dart';
-import 'package:oodle_rum_flutter/src/core/native.dart';
-import 'package:oodle_rum_flutter/src/core/session.dart';
-import 'package:oodle_rum_flutter/src/core/storage.dart';
+import 'package:oodle_flutter/src/core/config.dart';
+import 'package:oodle_flutter/src/core/context.dart';
+import 'package:oodle_flutter/src/core/native.dart';
+import 'package:oodle_flutter/src/core/session.dart';
+import 'package:oodle_flutter/src/core/storage.dart';
 
 import 'support/fake_core.dart';
 

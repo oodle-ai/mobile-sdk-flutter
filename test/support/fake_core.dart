@@ -5,11 +5,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:oodle_rum_flutter/src/core/clock.dart' as clock;
-import 'package:oodle_rum_flutter/src/core/native.dart';
-import 'package:oodle_rum_flutter/src/core/storage.dart';
-import 'package:oodle_rum_flutter/src/core/timers.dart' as timers;
-import 'package:oodle_rum_flutter/src/core/transport.dart';
+import 'package:oodle_flutter/src/core/clock.dart' as clock;
+import 'package:oodle_flutter/src/core/native.dart';
+import 'package:oodle_flutter/src/core/storage.dart';
+import 'package:oodle_flutter/src/core/timers.dart' as timers;
+import 'package:oodle_flutter/src/core/transport.dart';
 
 /// Gives the event loop some turns, so futures and I/O can end.
 Future<void> settleAsync([int turns = 20]) async {

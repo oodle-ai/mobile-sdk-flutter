@@ -3,14 +3,14 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:oodle_rum_flutter/src/core/clock.dart';
-import 'package:oodle_rum_flutter/src/core/config.dart';
-import 'package:oodle_rum_flutter/src/core/internal.dart';
-import 'package:oodle_rum_flutter/src/core/otlp.dart';
-import 'package:oodle_rum_flutter/src/core/storage.dart';
-import 'package:oodle_rum_flutter/src/core/telemetry.dart';
-import 'package:oodle_rum_flutter/src/core/transport.dart';
-import 'package:oodle_rum_flutter/src/version.dart';
+import 'package:oodle_flutter/src/core/clock.dart';
+import 'package:oodle_flutter/src/core/config.dart';
+import 'package:oodle_flutter/src/core/internal.dart';
+import 'package:oodle_flutter/src/core/otlp.dart';
+import 'package:oodle_flutter/src/core/storage.dart';
+import 'package:oodle_flutter/src/core/telemetry.dart';
+import 'package:oodle_flutter/src/core/transport.dart';
+import 'package:oodle_flutter/src/version.dart';
 
 import 'support/fake_core.dart';
 
@@ -356,7 +356,7 @@ void main() {
     expect(collector.sent[0].text, isNot(contains('"type":"spans"')));
     expect(
       collector.sent[1].text,
-      buildTraceBody([item], name: 'oodle_rum_flutter', version: sdkVersion),
+      buildTraceBody([item], name: 'oodle_flutter', version: sdkVersion),
     );
     expect(
       collector.sent[1].headers[batchIdHeader],

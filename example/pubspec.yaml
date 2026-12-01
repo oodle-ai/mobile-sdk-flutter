@@ -1,4 +1,4 @@
-name: oodle_rum_flutter_example
+name: oodle_flutter_example
 description: >-
   Fieldwork: a small field service app that shows the Oodle RUM SDK. CI
   runs it as the fixture of the device checks and of the comparison with
@@ -13,7 +13,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  oodle_rum_flutter:
+  oodle_flutter:
     path: ..
   http: ^1.2.0
   # The reference SDK. The fixture runs it next to Oodle, as an app that

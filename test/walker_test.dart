@@ -8,11 +8,11 @@ import 'dart:io';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:oodle_rum_flutter/src/core/config.dart';
-import 'package:oodle_rum_flutter/src/core/privacy.dart';
-import 'package:oodle_rum_flutter/src/replay/rrweb.dart';
-import 'package:oodle_rum_flutter/src/replay/walker.dart';
-import 'package:oodle_rum_flutter/src/widgets/oodle_privacy.dart';
+import 'package:oodle_flutter/src/core/config.dart';
+import 'package:oodle_flutter/src/core/privacy.dart';
+import 'package:oodle_flutter/src/replay/rrweb.dart';
+import 'package:oodle_flutter/src/replay/walker.dart';
+import 'package:oodle_flutter/src/widgets/oodle_privacy.dart';
 
 const rootKey = Key('replay-root');
 

@@ -2,8 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:oodle_rum_flutter/src/events/views.dart' as views;
-import 'package:oodle_rum_flutter/src/navigation/oodle_navigator_observer.dart';
+import 'package:oodle_flutter/src/events/views.dart' as views;
+import 'package:oodle_flutter/src/navigation/oodle_navigator_observer.dart';
 
 import 'support/rum_harness.dart';
 

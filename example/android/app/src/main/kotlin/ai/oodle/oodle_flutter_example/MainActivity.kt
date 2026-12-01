@@ -1,4 +1,4 @@
-package ai.oodle.oodle_rum_flutter_example
+package ai.oodle.oodle_flutter_example
 
 import android.os.Handler
 import android.os.Looper

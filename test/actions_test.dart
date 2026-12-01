@@ -3,14 +3,14 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:oodle_rum_flutter/src/core/config.dart';
-import 'package:oodle_rum_flutter/src/core/privacy.dart';
-import 'package:oodle_rum_flutter/src/events/actions.dart';
-import 'package:oodle_rum_flutter/src/events/errors.dart' as errors;
-import 'package:oodle_rum_flutter/src/events/held_tap.dart';
-import 'package:oodle_rum_flutter/src/events/views.dart' as views;
-import 'package:oodle_rum_flutter/src/widgets/oodle_privacy.dart';
-import 'package:oodle_rum_flutter/src/widgets/oodle_rum_app.dart';
+import 'package:oodle_flutter/src/core/config.dart';
+import 'package:oodle_flutter/src/core/privacy.dart';
+import 'package:oodle_flutter/src/events/actions.dart';
+import 'package:oodle_flutter/src/events/errors.dart' as errors;
+import 'package:oodle_flutter/src/events/held_tap.dart';
+import 'package:oodle_flutter/src/events/views.dart' as views;
+import 'package:oodle_flutter/src/widgets/oodle_privacy.dart';
+import 'package:oodle_flutter/src/widgets/oodle_rum_app.dart';
 
 import 'support/rum_harness.dart';
 

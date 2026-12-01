@@ -4,15 +4,15 @@ import PackageDescription
 
 // Two targets: Swift Package Manager does not mix Swift and Objective-C in
 // one target. The Swift target imports the crash reporter as a module.
-// CocoaPods (../oodle_rum_flutter.podspec) builds the same files as one
+// CocoaPods (../oodle_flutter.podspec) builds the same files as one
 // module.
 let package = Package(
-  name: "oodle_rum_flutter",
+  name: "oodle_flutter",
   platforms: [
     .iOS("15.0")
   ],
   products: [
-    .library(name: "oodle-rum-flutter", targets: ["oodle_rum_flutter"])
+    .library(name: "oodle-flutter", targets: ["oodle_flutter"])
   ],
   dependencies: [
     .package(name: "FlutterFramework", path: "../FlutterFramework")
@@ -23,7 +23,7 @@ let package = Package(
       name: "OodleRumCrashReporter"
     ),
     .target(
-      name: "oodle_rum_flutter",
+      name: "oodle_flutter",
       dependencies: [
         "OodleRumCrashReporter",
         .product(name: "FlutterFramework", package: "FlutterFramework"),

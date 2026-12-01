@@ -5,13 +5,13 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:oodle_rum_flutter/src/core/config.dart';
-import 'package:oodle_rum_flutter/src/core/logger.dart';
-import 'package:oodle_rum_flutter/src/core/native.dart';
-import 'package:oodle_rum_flutter/src/core/storage.dart';
-import 'package:oodle_rum_flutter/src/events/errors.dart';
-import 'package:oodle_rum_flutter/src/events/views.dart' as views;
-import 'package:oodle_rum_flutter/src/rum.dart';
+import 'package:oodle_flutter/src/core/config.dart';
+import 'package:oodle_flutter/src/core/logger.dart';
+import 'package:oodle_flutter/src/core/native.dart';
+import 'package:oodle_flutter/src/core/storage.dart';
+import 'package:oodle_flutter/src/events/errors.dart';
+import 'package:oodle_flutter/src/events/views.dart' as views;
+import 'package:oodle_flutter/src/rum.dart';
 
 import 'support/fake_core.dart';
 import 'support/rum_harness.dart';

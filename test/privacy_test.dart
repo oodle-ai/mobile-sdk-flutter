@@ -1,7 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:oodle_rum_flutter/src/core/privacy.dart';
-import 'package:oodle_rum_flutter/src/widgets/oodle_privacy.dart';
+import 'package:oodle_flutter/src/core/privacy.dart';
+import 'package:oodle_flutter/src/widgets/oodle_privacy.dart';
 
 Element elementOf(WidgetTester tester, Key key) =>
     tester.element(find.byKey(key));

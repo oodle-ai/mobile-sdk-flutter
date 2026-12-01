@@ -18,12 +18,12 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:oodle_rum_flutter/oodle_rum_flutter.dart';
-import 'package:oodle_rum_flutter/src/core/guard.dart';
-import 'package:oodle_rum_flutter/src/core/logger.dart' show logPrefix;
-import 'package:oodle_rum_flutter/src/core/native.dart';
-import 'package:oodle_rum_flutter/src/core/storage.dart';
-import 'package:oodle_rum_flutter/src/core/transport.dart';
+import 'package:oodle_flutter/oodle_flutter.dart';
+import 'package:oodle_flutter/src/core/guard.dart';
+import 'package:oodle_flutter/src/core/logger.dart' show logPrefix;
+import 'package:oodle_flutter/src/core/native.dart';
+import 'package:oodle_flutter/src/core/storage.dart';
+import 'package:oodle_flutter/src/core/transport.dart';
 
 import 'support/fake_core.dart';
 import 'support/rum_harness.dart';
