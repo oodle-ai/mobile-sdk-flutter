@@ -190,6 +190,69 @@ void main() {
       );
     });
 
+    testWidgets('a Semantics label names an InkWell inside a Material', (
+      tester,
+    ) async {
+      // A list card: the Material between the label and the InkWell builds
+      // many elements of its own.
+      final root = await pumpApp(
+        tester,
+        Semantics(
+          label: 'Order FW-1043, Northside Clinic',
+          button: true,
+          excludeSemantics: true,
+          child: Material(
+            borderRadius: BorderRadius.circular(12),
+            child: InkWell(
+              onTap: noop,
+              child: const Padding(
+                padding: EdgeInsets.all(14),
+                child: Text('FW-1043'),
+              ),
+            ),
+          ),
+        ),
+      );
+      final text = find.text('FW-1043');
+      expect(
+        targetAt(tester, root, text)!.name,
+        'InkWell(Order FW-1043, Northside Clinic)',
+      );
+      // Text that the replay masks is not sent: the label is visible text.
+      expect(
+        targetAt(tester, root, text, maskText: true)!.name,
+        'InkWell(unknown)',
+      );
+      expect(
+        targetAt(tester, root, text, useSemanticsLabel: false)!.name,
+        'InkWell(unknown)',
+      );
+    });
+
+    testWidgets('a Semantics label of a group does not name each target', (
+      tester,
+    ) async {
+      final root = await pumpApp(
+        tester,
+        Semantics(
+          label: 'Order actions',
+          child: Material(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                InkWell(onTap: noop, child: const Text('Call')),
+                InkWell(onTap: noop, child: const Text('Map')),
+              ],
+            ),
+          ),
+        ),
+      );
+      expect(
+        targetAt(tester, root, find.text('Call'))!.name,
+        'InkWell(unknown)',
+      );
+    });
+
     testWidgets('names switches, checkboxes and sliders', (tester) async {
       var root = await pumpApp(tester, Switch(value: true, onChanged: (_) {}));
       expect(targetAt(tester, root, find.byType(Switch))!.component, 'Switch');
