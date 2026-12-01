@@ -126,7 +126,21 @@ for (const name of ran.filter((n) => n !== 'offline' && n !== GARBAGE && !n.star
     const fatal = sentryErrors(name).filter((p) => p.level === 'fatal');
     check(fatal.length > 0, `scenario ${name}: the second reference SDK also reported the crash (${fatal.length})`);
   } else {
-    check(/"is_crash"\s*:\s*true/.test(referenceBodies(name)), `scenario ${name}: the reference SDK also reported the crash`);
+    // On iOS, scenarios.sh also looked for the reference SDK's report on
+    // disk before the next start (<name>.reference). Not written means a
+    // crash handler did not chain: that fails. Written but not sent is
+    // the reference SDK's sending, which Oodle does not control: it is
+    // reported, and does not fail the run.
+    const sent = /"is_crash"\s*:\s*true/.test(referenceBodies(name));
+    const diskFile = path.join(out, `${name}.reference`);
+    const disk = fs.existsSync(diskFile) ? fs.readFileSync(diskFile, 'utf8').trim() : null;
+    if (sent || disk === null) {
+      check(sent, `scenario ${name}: the reference SDK also reported the crash`);
+    } else if (disk === 'recorded') {
+      console.log(`info scenario ${name}: the reference SDK recorded the crash on disk but did not send it`);
+    } else {
+      check(false, `scenario ${name}: the reference SDK did not record the crash (a crash handler did not chain)`);
+    }
   }
 }
 

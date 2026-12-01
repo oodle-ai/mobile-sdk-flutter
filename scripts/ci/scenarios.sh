@@ -40,6 +40,7 @@ if [ "$PLATFORM" = android ]; then
     adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS > /dev/null || true
   }
   CAN_SIGNAL=0
+  reference_recorded() { return 2; }
   adb root || true
   # adbd restarts as root, and wait-for-device can return before the old
   # connection drops.
@@ -59,6 +60,20 @@ else
   signal_crash() { kill -SEGV "$(app_pid)"; }
   after_crash() { :; }
   CAN_SIGNAL=1
+  # True when the reference SDK's crash reporter wrote a report to disk
+  # after the marker file $1. It reads and removes the report at the next
+  # start, so this runs before it. A report on disk shows that the crash
+  # handlers chained (the check the scenarios are for); a report that is
+  # then not sent is a send-side matter of the reference SDK.
+  # Gives 2 (not known) when the reporter's folder is not found, so a
+  # change of its path falls back to the check of what it sent.
+  reference_recorded() {
+    local c dir
+    c=$(xcrun simctl get_app_container booted "$BUNDLE" data 2> /dev/null) || return 2
+    dir=$(find "$c/Library/Caches" -type d -path '*crash-reporting*' -name Reports 2> /dev/null | head -1)
+    [ -n "$dir" ] || return 2
+    [ -n "$(find "$dir" -name '*.json' -newer "$1" 2> /dev/null | head -1)" ]
+  }
   # The simulator log of the scenarios is kept with the collector data,
   # as the device log is on Android.
   LOG_START=$(date '+%Y-%m-%d %H:%M:%S')
@@ -131,6 +146,7 @@ crash_run() {
   set_scenario "$name" "$order" false "$provider"
   start_app
   wait_for "the app to send scenario:$name" 60 armed "$name"
+  touch "$OUT/.crash-mark"
   pid=$(app_pid | awk '{ print $1 }')
   case "$how" in
     jvm) jvm_crash ;;
@@ -139,6 +155,14 @@ crash_run() {
   esac
   wait_for "the app to end" 30 pid_gone "$pid"
   after_crash
+  if [ "$provider" != both-sentry ]; then
+    local rc=0
+    reference_recorded "$OUT/.crash-mark" || rc=$?
+    case "$rc" in
+      0) echo recorded > "$OUT/$name.reference" ;;
+      1) echo not-recorded > "$OUT/$name.reference" ;;
+    esac
+  fi
   crashes=$(count '"error_is_crash":1')
   # The next start sends the crash. Its uploads are tagged with this name.
   set_scenario "after-$name" "$order" false "$provider"
