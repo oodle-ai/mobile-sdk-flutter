@@ -20,6 +20,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math' as math;
 
 import '../version.dart';
 import 'clock.dart';
@@ -163,7 +164,12 @@ int _olderFirst(_RetryItem a, _RetryItem b) {
 
 /// The answer of the collector.
 class PostResult {
-  const PostResult({required this.status, this.rateLimits, this.date});
+  const PostResult({
+    required this.status,
+    this.rateLimits,
+    this.date,
+    this.retryAfter,
+  });
 
   /// The HTTP status, or 0 when the collector could not be reached.
   final int status;
@@ -173,6 +179,37 @@ class PostResult {
 
   /// The `Date` header, for the clock offset.
   final String? date;
+
+  /// The `Retry-After` header: the collector asks for no send of the
+  /// body before then.
+  final String? retryAfter;
+}
+
+/// The longest wait that a `Retry-After` header can ask for. A wrong
+/// header must not stop the sends of a body for hours.
+const int _maxRetryAfterMs = 10 * 60 * 1000;
+
+/// The wait in ms that a `Retry-After` header asks for (seconds, or an
+/// HTTP date), or null for no header or a header that is not valid.
+int? retryAfterMs(String? header, int now) {
+  if (header == null) return null;
+  final v = header.trim();
+  if (v.isEmpty) return null;
+  int? ms;
+  final seconds = int.tryParse(v);
+  if (seconds != null) {
+    ms = seconds * 1000;
+  } else {
+    try {
+      ms = HttpDate.parse(v).millisecondsSinceEpoch - now;
+    } on FormatException {
+      return null;
+    } on HttpException {
+      return null;
+    }
+  }
+  if (ms <= 0) return null;
+  return ms > _maxRetryAfterMs ? _maxRetryAfterMs : ms;
 }
 
 /// Posts one body. The body is gzip bytes when the headers have
@@ -272,6 +309,7 @@ Future<PostResult> _httpPost(
       status: res.statusCode,
       rateLimits: res.headers.value('X-Oodle-Rate-Limits'),
       date: res.headers.value(HttpHeaders.dateHeader),
+      retryAfter: res.headers.value(HttpHeaders.retryAfterHeader),
     );
   }
 
@@ -625,7 +663,7 @@ Future<void> _sendBody(_RetryItem item) async {
     _parseRateLimits(res.rateLimits);
     if (res.status == 429 || res.status >= 500) {
       _removeInFlight(item);
-      _addRetry(item, _Failure.answer);
+      _addRetry(item, _Failure.answer, retryAfterMs(res.retryAfter, nowMs()));
     } else if (res.status <= 0) {
       _removeInFlight(item);
       _addRetry(item, _Failure.unreachable);
@@ -755,7 +793,10 @@ enum _Failure { answer, unreachable }
 
 /// Queues a body to send again. Without a [failure], the body waited for
 /// a free send slot.
-void _addRetry(_RetryItem item, [_Failure? failure]) {
+/// Puts [item] in the retry queue. After a failure it waits for the
+/// backoff, or for [waitMs] (the `Retry-After` of the answer) when that
+/// is longer.
+void _addRetry(_RetryItem item, [_Failure? failure, int? waitMs]) {
   final attempts = failure == _Failure.answer
       ? item.attempts + 1
       : item.attempts;
@@ -769,7 +810,9 @@ void _addRetry(_RetryItem item, [_Failure? failure]) {
   final next = item.copyWith(
     attempts: attempts,
     failures: failures,
-    notBefore: failure != null ? nowMs() + retryDelayMs(failures) : 0,
+    notBefore: failure != null
+        ? nowMs() + math.max(retryDelayMs(failures), waitMs ?? 0)
+        : 0,
   );
   // Over the limit, the oldest bodies are dropped, as other mobile RUM
   // SDKs do.

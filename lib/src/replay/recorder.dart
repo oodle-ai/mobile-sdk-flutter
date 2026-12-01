@@ -267,6 +267,7 @@ void _walkAndApply() {
       maskDrawings:
           replayHost.config()?.replay.textAndInputPrivacy ==
           TextAndInputPrivacy.maskAll,
+      privacyRules: replayHost.config()?.replay.privacyByWidgetType ?? const {},
     );
   } catch (e) {
     _captureFailed(e);

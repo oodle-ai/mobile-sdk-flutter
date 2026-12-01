@@ -287,6 +287,46 @@ void main() {
     expect(t.ls, 0.5);
   });
 
+  testWidgets('a rule for a widget type acts as an OodlePrivacy', (
+    tester,
+  ) async {
+    await pumpApp(
+      tester,
+      const Scaffold(
+        body: Column(
+          children: [
+            _CardField(),
+            _BalanceLine(
+              child: OodlePrivacy(
+                level: PrivacyLevel.allow,
+                child: Text('Public'),
+              ),
+            ),
+            Text('Free'),
+          ],
+        ),
+      ),
+    );
+    final s = captureWireframes(
+      tester.element(find.byKey(rootKey)),
+      budgetMs: testBudgetMs,
+      privacyRules: const {
+        _CardField: PrivacyLevel.hidden,
+        _BalanceLine: PrivacyLevel.mask,
+      },
+    )!;
+    final hidden = ofKind(s, WireframeKind.hidden).single;
+    expect(hidden.w, 200);
+    expect(hasText(s, '4242'), isFalse);
+    expect(textNode(s, 'Balance').pv, 'mask');
+    // An OodlePrivacy inside the widget sets the level of its subtree.
+    expect(textNode(s, 'Public').pv, 'allow');
+    expect(textNode(s, 'Free').pv, isNull);
+    expect(s.masks, hasLength(1));
+    // Without the rules, the widgets are not private.
+    expect(hasText(capture(tester), '4242'), isTrue);
+  });
+
   testWidgets('OodlePrivacy hides, masks and allows', (tester) async {
     await pumpApp(
       tester,
@@ -799,4 +839,22 @@ void main() {
     }
     writeChain('scroll', snapshots, contains: ['Post 1', 'Feed']);
   });
+}
+
+class _CardField extends StatelessWidget {
+  const _CardField();
+
+  @override
+  Widget build(BuildContext context) =>
+      const SizedBox(width: 200, height: 50, child: Text('Card 4242'));
+}
+
+class _BalanceLine extends StatelessWidget {
+  const _BalanceLine({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) =>
+      Column(children: [const Text('Balance'), child]);
 }

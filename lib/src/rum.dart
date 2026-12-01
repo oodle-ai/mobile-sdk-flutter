@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:isolate';
 
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/widgets.dart';
@@ -293,8 +294,9 @@ class OodleRum {
   /// keeps the zone that it was made in for all frame and input
   /// callbacks, and the SDK makes the binding before [appRunner] runs.
   /// So a zone made in [appRunner] does not get the errors of the UI.
-  /// With [onError], all of it runs in a guarded zone, and the errors go
-  /// to [onError] as they do without the SDK.
+  /// With [onError], all of it runs in a guarded zone. The SDK records
+  /// each error of that zone (with `trackErrors`), then gives it to
+  /// [onError] as it does without the SDK.
   static Future<void> runApp(
     OodleRumConfig config,
     FutureOr<void> Function() appRunner, {
@@ -319,16 +321,25 @@ class OodleRum {
 
     if (onError != null) {
       final done = Completer<void>();
-      // unguarded: the app's zone. An error of the app's code goes to
-      // onError, as in runZonedGuarded without the SDK.
-      runZonedGuarded<void>(() {
-        final run = useZone ? errors.runWithConsoleTracking(body) : body();
-        // The error still goes to onError: this zone is the app's.
-        // ignore: discarded_futures
-        run.whenComplete(() {
-          if (!done.isCompleted) done.complete();
-        });
-      }, onError);
+      // unguarded: the app's zone. An error of the app's code is recorded,
+      // then goes to onError, as in runZonedGuarded without the SDK.
+      runZonedGuarded<void>(
+        () {
+          final run = useZone ? errors.runWithConsoleTracking(body) : body();
+          // The error still goes to onError: this zone is the app's.
+          // ignore: discarded_futures
+          run.whenComplete(() {
+            if (!done.isCompleted) done.complete();
+          });
+        },
+        (error, stack) {
+          guardVoid(
+            () => _whenReady(() => errors.recordZoneError(error, stack)),
+          );
+          // unguarded: the app's handler, and its exception is the app's.
+          onError(error, stack);
+        },
+      );
       return done.future;
     }
     try {
@@ -393,6 +404,32 @@ class OodleRum {
     );
   }
 
+  /// Records the uncaught errors of an isolate that the app started with
+  /// `Isolate.spawn`. Such an error does not reach the error handlers of
+  /// the main isolate, so without this call it is lost. `Isolate.run` and
+  /// `compute` give the error to the caller, and do not need it.
+  static void trackIsolateErrors(Isolate isolate) {
+    guardVoid(() {
+      late final RawReceivePort port;
+      port = RawReceivePort(
+        guarded1<Object?>((message) {
+          // The exit listener sends null: the isolate ended.
+          if (message == null) {
+            port.close();
+            return;
+          }
+          // An error comes as [error text, stack text].
+          if (message is! List || message.length != 2) return;
+          final text = '${message[0]}';
+          final stack = '${message[1] ?? ''}';
+          _whenReady(() => errors.addIsolateError(text, stack));
+        }),
+      );
+      isolate.addErrorListener(port.sendPort);
+      isolate.addOnExitListener(port.sendPort);
+    });
+  }
+
   /// Records a custom event with properties.
   static void trackEvent(String name, {Map<String, Object?>? properties}) {
     guardVoid(() => _whenReady(() => actions.trackEvent(name, properties)));
@@ -412,7 +449,9 @@ class OodleRum {
     });
   }
 
-  /// Marks the current view as loaded (`view_loading_time_ms`).
+  /// Marks the current view as loaded (`view_loading_time_ms`). Without
+  /// this call, the SDK sets the time to the first frame of the view.
+  /// The time of this call replaces it.
   static void reportViewLoaded({bool overwrite = false}) {
     guardVoid(
       () => _whenReady(() => views.reportViewLoaded(overwrite: overwrite)),

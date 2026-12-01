@@ -213,6 +213,7 @@ WireframeWalk? startWireframeWalk(
   int budgetMs = walkBudgetMs,
   int sliceMs = walkSliceMs,
   bool maskDrawings = false,
+  Map<Type, PrivacyLevel> privacyRules = const {},
 }) {
   if (!root.mounted) return null;
   final ro = root.renderObject;
@@ -227,6 +228,7 @@ WireframeWalk? startWireframeWalk(
     sliceMs * 1000,
     _devicePixelRatio(root),
     maskDrawings: maskDrawings,
+    privacyRules: privacyRules,
   );
   walk.begin(root);
   // A frame during the walk can change the screen: the next capture must
@@ -244,12 +246,14 @@ WireframeSnapshot? captureWireframes(
   int maxNodes = 2000,
   int budgetMs = walkBudgetMs,
   bool maskDrawings = false,
+  Map<Type, PrivacyLevel> privacyRules = const {},
 }) {
   final walk = startWireframeWalk(
     root,
     maxNodes: maxNodes,
     budgetMs: budgetMs,
     maskDrawings: maskDrawings,
+    privacyRules: privacyRules,
   );
   if (walk == null) return null;
   while (!walk.step()) {}
@@ -638,6 +642,7 @@ class _Walk {
     this.sliceUs,
     this.dpr, {
     required this.maskDrawings,
+    required this.privacyRules,
   });
 
   final RenderBox root;
@@ -646,6 +651,9 @@ class _Walk {
   final int sliceUs;
   final double dpr;
   final bool maskDrawings;
+
+  /// `SessionReplayConfig.privacyByWidgetType`.
+  final Map<Type, PrivacyLevel> privacyRules;
   final int now = nowMs();
   final List<Wireframe> nodes = [];
 
@@ -841,10 +849,11 @@ class _Walk {
     var parentTransform = item.parentTransform;
     var epoch = item.epoch;
 
-    if (widget is OodlePrivacy) {
+    final level = widgetPrivacyLevel(widget, privacyRules);
+    if (level != null) {
       final g = _box(e.renderObject, item);
       if (g == null) return;
-      switch (widget.level) {
+      switch (level) {
         case PrivacyLevel.hidden:
           nodes.add(_boxNode(g, _slotWidget, WireframeKind.hidden, alpha));
           return;

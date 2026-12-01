@@ -19,6 +19,10 @@
 # to the reference SDK's own servers with these credentials, with its debug
 # log on (the replay probe, scripts/ci/reference-replay-probe.sh). Otherwise
 # it sends to the mock collector, as in every other run.
+# With OBFUSCATE=1, the Android build is obfuscated (--obfuscate
+# --split-debug-info), as many store builds are. Code that reads class
+# names (runtimeType) gets other names there; the CI run shows that the
+# SDK and the checks still work.
 # Writes APP_PATH (the APK or the .app) to $GITHUB_ENV, and prints it.
 set -euo pipefail
 PLATFORM="${1:?android|ios}"
@@ -40,6 +44,9 @@ fi
 
 flutter pub get
 if [ "$PLATFORM" = android ]; then
+  if [ "${OBFUSCATE:-}" = 1 ]; then
+    DEFINES+=(--obfuscate --split-debug-info=build/symbols)
+  fi
   flutter build apk --release --target-platform android-x64 "${DEFINES[@]}"
   APP="$REPO/example/build/app/outputs/flutter-apk/app-release.apk"
 else

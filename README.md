@@ -110,6 +110,7 @@ OodleRum.addAction(name, attributes: ...)
 OodleRum.addError(error, stackTrace: ..., attributes: ...)
 OodleRum.addTiming(name)                         // time since the view started
 OodleRum.trackEvent(name, properties: ...)
+OodleRum.trackIsolateErrors(isolate)             // errors of an Isolate.spawn isolate
 OodleRum.startOperation(name, key: ...)
 OodleRum.succeedOperation(name, key: ..., attributes: ...)
 OodleRum.failOperation(name, key: ..., reason: 'error', attributes: ...)
@@ -143,7 +144,8 @@ the app.
 | `trackInteractions` | `true` | Taps, through `OodleRumApp` |
 | `useSemanticsLabel` | `true` | Name taps by semantics labels and tooltips |
 | `trackResources` | `true` | HTTP requests of `dart:io` clients (`package:http`, dio). See [Resources and traces](#resources-and-traces) |
-| `trackErrors` | `true` | Flutter errors (`FlutterError.onError`) and uncaught Dart errors (`PlatformDispatcher.onError`) |
+| `trackErrors` | `true` | Flutter errors (`FlutterError.onError`) and uncaught Dart errors (`PlatformDispatcher.onError`, the zone of `OodleRum.runApp`) |
+| `reportSilentFlutterErrors` | `false` | Also record the Flutter errors that Flutter marks as silent, such as an image that did not load |
 | `trackConsole` | `true` | `debugPrint` lines, and `print` lines with error or warning words |
 | `allowedTracingUrls` | `[]` | Requests that get trace headers. See [Resources and traces](#resources-and-traces) |
 | `traceSampleRate` | `100` | Percentage of traced requests marked as sampled |
@@ -186,7 +188,10 @@ OodleNavigatorObserver(
 Without a navigator, call `OodleRum.startView(key, name: ...)` and
 `OodleRum.stopView(key)` yourself.
 
-`OodleRum.reportViewLoaded()` sets the load time of the current view.
+Each view gets a load time (`view_loading_time_ms`): the time from its
+start to its first frame. `OodleRum.reportViewLoaded()` replaces it with
+the time of the call, for a screen that shows its data later than its
+first frame.
 `OodleRum.reportAppFullyDisplayed()` sets the time to full display of a
 cold start: call it once, when the first screen shows its data.
 
@@ -230,10 +235,23 @@ it still run after it. Set your own handlers before `OodleRum.runApp`
 not call the one before it stops the SDK from seeing the errors.
 
 A Dart error does not end the app, so it is an error, not a crash
-(`error_is_crash: 0`). An error that your own zone handler catches (the
-`onError` of `OodleRum.runApp`, or `runZonedGuarded`) does not reach
-these handlers; report it with
-`OodleRum.addError(error, stackTrace: stack)`.
+(`error_is_crash: 0`). The SDK records each error that reaches the
+`onError` of `OodleRum.runApp`, then calls `onError`. An error that your
+own `runZonedGuarded` catches does not reach the SDK; report it with
+`OodleRum.addError(error, stackTrace: stack)`. When your
+`FlutterError.onError` passes errors on to the zone, the SDK records
+each one once.
+
+Flutter marks some errors as silent (`FlutterErrorDetails.silent`), such
+as an image that did not load, and does not print them in release
+builds. The SDK does not record them unless `reportSilentFlutterErrors`
+is on.
+
+An uncaught error of an isolate that the app starts with `Isolate.spawn`
+does not reach these handlers. Call
+`OodleRum.trackIsolateErrors(isolate)` to record them (type
+`IsolateError`; the isolate sends only the text of the error and of its
+stack). `Isolate.run` and `compute` give the error to the caller.
 
 With `nativeCrashReporting`, native code writes a crash to disk when it
 occurs:
@@ -409,6 +427,16 @@ Privacy:
 OodlePrivacy(level: PrivacyLevel.hidden, child: CardDetails());  // an empty box
 OodlePrivacy(level: PrivacyLevel.mask, child: Inbox());           // text masked
 OodlePrivacy(level: PrivacyLevel.allow, child: ProductList());    // text shown
+```
+
+`privacyByWidgetType` sets a level for every use of a widget type, as
+if each one were in an `OodlePrivacy`. The type must be the exact type
+of the widget, not a supertype:
+
+```dart
+sessionReplay: SessionReplayConfig(
+  privacyByWidgetType: {CardNumberField: PrivacyLevel.hidden},
+),
 ```
 
 Tap actions follow the same rules. A tap inside a `hidden` or `mask`

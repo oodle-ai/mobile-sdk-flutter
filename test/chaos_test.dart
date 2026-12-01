@@ -334,6 +334,13 @@ void main() {
       await settleAsync();
       expect(caught.map((e) => '$e'), ['Bad state: app failure']);
       expect(OodleRum.isInitialized(), isTrue);
+      // The SDK records the error before onError gets it, once.
+      OodleRum.startView('home');
+      await h.settle();
+      expect(h.events('error').map((e) => e['exception_message']), [
+        'Bad state: app failure',
+      ]);
+      expect(h.events('error').single['error_handling'], 'unhandled');
       await h.dispose();
     },
   );

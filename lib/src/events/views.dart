@@ -68,6 +68,14 @@ class _ActiveView extends ViewInfo {
   int seq = 0;
   Map<String, Object?>? attributes;
   int? loadingTimeMs;
+
+  /// [loadingTimeMs] is the time to the first frame, which the SDK took.
+  /// A time that the app reports replaces it.
+  bool loadingTimeAuto = false;
+
+  /// The app went to the background after the view started. A first
+  /// frame after that is not the load time of the view.
+  bool wasPaused = false;
   int? appStartMs;
   String? appStartType;
   int? ttfdMs;
@@ -314,6 +322,24 @@ void _measureColdStart(_ActiveView view) {
   });
 }
 
+/// The time to the first frame of the view (time to initial display),
+/// when the app does not report its own load time. Without it a view has
+/// a load time only in apps that call `reportViewLoaded`.
+void _measureLoading(_ActiveView view) {
+  afterFrame(() {
+    // The view is still the one on screen, the app was not away, and the
+    // app did not report a load time first.
+    if (!identical(_active, view) ||
+        view.wasPaused ||
+        view.loadingTimeMs != null) {
+      return;
+    }
+    view.loadingTimeMs = nowMs() - view.startMs;
+    view.loadingTimeAuto = true;
+    _send(view, false);
+  });
+}
+
 /// Starts a screen view. A view with another key stops the current one.
 void startView(
   String key, {
@@ -364,6 +390,7 @@ void startView(
     _firstViewSeen = true;
     _measureColdStart(view);
   }
+  _measureLoading(view);
   guardVoid(recorder.onViewChanged);
   for (final fn in List.of(_startListeners)) {
     try {
@@ -392,12 +419,14 @@ void stopView([String? key]) {
 
 ViewInfo? getActiveView() => _active;
 
-/// Marks the current view as loaded. Sets `view_loading_time_ms`.
+/// Marks the current view as loaded. Sets `view_loading_time_ms`. The
+/// app's time replaces the time to the first frame that the SDK took.
 void reportViewLoaded({bool overwrite = false}) {
   final v = _active;
   if (v == null) return;
-  if (v.loadingTimeMs != null && !overwrite) return;
+  if (v.loadingTimeMs != null && !v.loadingTimeAuto && !overwrite) return;
   v.loadingTimeMs = nowMs() - v.startMs;
+  v.loadingTimeAuto = false;
   _send(v, false);
 }
 
@@ -439,6 +468,7 @@ void pauseViews() {
   final v = _active;
   if (v == null) return;
   _send(v, false);
+  v.wasPaused = true;
   _paused = v;
   _active = null;
   _stopRefresh();

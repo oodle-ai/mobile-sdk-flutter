@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+- The Android part builds in apps that use the Android Gradle plugin 8,
+  such as apps made with Flutter 3.38. Before, only AGP 9 apps could
+  build it. Its build file is Groovy now (`android/build.gradle`).
+- The SDK records each error that reaches the `onError` of
+  `OodleRum.runApp`, then calls `onError`. Before, these errors were not
+  recorded. An error that the app's `FlutterError.onError` passes on to
+  the zone is recorded once.
+- Flutter errors that Flutter marks as silent, such as an image that did
+  not load, are not recorded. `reportSilentFlutterErrors: true` records
+  them.
+- `OodleRum.trackIsolateErrors(isolate)` records the uncaught errors of
+  an isolate that the app started with `Isolate.spawn`.
+- Each view gets a load time: the time to its first frame.
+  `reportViewLoaded` replaces it with the time of the call.
+- `SessionReplayConfig.privacyByWidgetType` sets a replay privacy level
+  for each use of a widget type.
+- A body that fails with 429 or 5xx waits for the `Retry-After` of the
+  answer (at most 10 minutes) when it is longer than the backoff.
+
 ## 0.1.0
 
 The first version. It is a port of the Oodle React Native SDK: it sends

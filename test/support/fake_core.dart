@@ -278,6 +278,7 @@ class FakeCollector {
   int status = 202;
   String? rateLimits;
   String? date;
+  String? retryAfter;
   final List<Sent> sent = [];
   final List<Sent> accepted = [];
 
@@ -289,7 +290,12 @@ class FakeCollector {
     final s = Sent(url, Map.of(headers), bodyText(headers, body));
     sent.add(s);
     if (status >= 200 && status < 300) accepted.add(s);
-    return PostResult(status: status, rateLimits: rateLimits, date: date);
+    return PostResult(
+      status: status,
+      rateLimits: rateLimits,
+      date: date,
+      retryAfter: retryAfter,
+    );
   }
 
   /// All event items that the collector accepted.

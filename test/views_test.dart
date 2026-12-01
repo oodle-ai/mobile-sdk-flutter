@@ -67,6 +67,31 @@ void main() {
     }
   });
 
+  test('sets the time to the first frame as the load time', () async {
+    OodleRum.startView('home-key', name: 'Home');
+    await h.time.advance(30);
+    // The first frame came: the fake scheduler runs frame callbacks.
+    await h.settle();
+    OodleRum.startView('cart-key', name: 'Cart');
+    await h.time.advance(400);
+    // The app's own time replaces the time to the first frame.
+    OodleRum.reportViewLoaded();
+    OodleRum.startView('notif-key', name: 'Notifications');
+    await h.settle();
+    expect(viewsOf('Home').last['view_loading_time_ms'], isNotNull);
+    expect(viewsOf('Cart').last['view_loading_time_ms'], 400);
+  });
+
+  test('no load time from a first frame after the app was away', () async {
+    OodleRum.startView('home-key', name: 'Home');
+    views.pauseViews();
+    views.resumeViews();
+    await h.settle();
+    OodleRum.startView('notif-key', name: 'Notifications');
+    await h.settle();
+    expect(viewsOf('Home').last['view_loading_time_ms'], isNull);
+  });
+
   test('follows the view update contract that readers depend on', () async {
     OodleRum.startView('home-key', name: 'Home');
     await h.settle();
