@@ -1,11 +1,11 @@
 // ignore_for_file: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:oodle_rum_flutter/src/core/config.dart';
-import 'package:oodle_rum_flutter/src/core/privacy.dart';
-import 'package:oodle_rum_flutter/src/events/tap_target.dart';
-import 'package:oodle_rum_flutter/src/widgets/oodle_privacy.dart';
-import 'package:oodle_rum_flutter/src/widgets/oodle_rum_app.dart';
+import 'package:oodle_flutter/src/core/config.dart';
+import 'package:oodle_flutter/src/core/privacy.dart';
+import 'package:oodle_flutter/src/events/tap_target.dart';
+import 'package:oodle_flutter/src/widgets/oodle_privacy.dart';
+import 'package:oodle_flutter/src/widgets/oodle_rum_app.dart';
 
 /// Pumps [child] in a Material app under a root that the resolver stops
 /// at, as `OodleRumApp` is.

@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
-import 'package:oodle_rum_flutter/oodle_rum_flutter.dart';
+import 'package:oodle_flutter/oodle_flutter.dart';
 
 import '../model.dart';
 import '../telemetry/telemetry.dart';

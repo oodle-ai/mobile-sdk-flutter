@@ -2,8 +2,8 @@
 // transport and the envelope, as the collector gets them.
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:oodle_rum_flutter/oodle_rum_flutter.dart';
-import 'package:oodle_rum_flutter/src/core/transport.dart';
+import 'package:oodle_flutter/oodle_flutter.dart';
+import 'package:oodle_flutter/src/core/transport.dart';
 
 import 'support/collector_fields.dart';
 import 'support/rum_harness.dart';

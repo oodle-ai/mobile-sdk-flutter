@@ -2,11 +2,11 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:oodle_rum_flutter/src/core/config.dart';
-import 'package:oodle_rum_flutter/src/core/internal.dart';
-import 'package:oodle_rum_flutter/src/core/transport.dart';
-import 'package:oodle_rum_flutter/src/events/resources.dart';
-import 'package:oodle_rum_flutter/src/events/views.dart' as views;
+import 'package:oodle_flutter/src/core/config.dart';
+import 'package:oodle_flutter/src/core/internal.dart';
+import 'package:oodle_flutter/src/core/transport.dart';
+import 'package:oodle_flutter/src/events/resources.dart';
+import 'package:oodle_flutter/src/events/views.dart' as views;
 
 import 'support/rum_harness.dart';
 

@@ -58,7 +58,7 @@ const String sdkName = 'flutter';
 const String batchIdHeader = 'X-Oodle-Batch-Id';
 
 /// The instrumentation scope of the client spans.
-const String spanScopeName = 'oodle_rum_flutter';
+const String spanScopeName = 'oodle_flutter';
 
 const int _maxBatchItems = 50;
 const int _maxBatchBytes = 500000;

@@ -22,7 +22,7 @@ const int _spanKindClient = 3;
 const int _statusCodeError = 2;
 
 /// The name of the SDK in the span resource (`telemetry.sdk.name`).
-const String telemetrySdkName = 'oodle_rum_flutter';
+const String telemetrySdkName = 'oodle_flutter';
 
 class ClientRequest {
   const ClientRequest({

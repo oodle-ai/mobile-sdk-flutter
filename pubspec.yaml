@@ -1,4 +1,4 @@
-name: oodle_rum_flutter
+name: oodle_flutter
 description: >-
   Oodle Real User Monitoring for Flutter apps: sessions, views, actions,
   errors, crashes, resources, vitals and session replay.

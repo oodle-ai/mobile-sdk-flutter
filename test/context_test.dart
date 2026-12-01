@@ -1,14 +1,14 @@
 import 'package:flutter/services.dart' show FlutterVersion;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:oodle_rum_flutter/src/core/config.dart';
-import 'package:oodle_rum_flutter/src/core/context.dart';
-import 'package:oodle_rum_flutter/src/core/flags.dart';
-import 'package:oodle_rum_flutter/src/core/native.dart';
-import 'package:oodle_rum_flutter/src/core/storage.dart';
-import 'package:oodle_rum_flutter/src/core/tags.dart';
-import 'package:oodle_rum_flutter/src/core/user.dart';
-import 'package:oodle_rum_flutter/src/rum.dart';
-import 'package:oodle_rum_flutter/src/version.dart';
+import 'package:oodle_flutter/src/core/config.dart';
+import 'package:oodle_flutter/src/core/context.dart';
+import 'package:oodle_flutter/src/core/flags.dart';
+import 'package:oodle_flutter/src/core/native.dart';
+import 'package:oodle_flutter/src/core/storage.dart';
+import 'package:oodle_flutter/src/core/tags.dart';
+import 'package:oodle_flutter/src/core/user.dart';
+import 'package:oodle_flutter/src/rum.dart';
+import 'package:oodle_flutter/src/version.dart';
 
 import 'support/rum_harness.dart';
 

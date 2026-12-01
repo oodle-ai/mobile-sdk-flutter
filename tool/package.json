@@ -1,5 +1,5 @@
 {
-  "name": "oodle-rum-flutter-tools",
+  "name": "oodle-flutter-tools",
   "private": true,
   "description": "Checks of the Flutter SDK that run on Node: the rrweb replay check.",
   "type": "module",

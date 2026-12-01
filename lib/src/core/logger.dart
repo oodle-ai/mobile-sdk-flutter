@@ -3,7 +3,7 @@ import 'package:flutter/foundation.dart';
 /// SDK console output level.
 enum Verbosity { debug, warn, error, none }
 
-const String logPrefix = '[oodle_rum_flutter]';
+const String logPrefix = '[oodle_flutter]';
 
 Verbosity _level = Verbosity.warn;
 

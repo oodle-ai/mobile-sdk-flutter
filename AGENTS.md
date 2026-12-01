@@ -1,6 +1,6 @@
 # mobile-sdk-flutter
 
-Flutter RUM SDK for Oodle (`oodle_rum_flutter`). Dart does the work; the
+Flutter RUM SDK for Oodle (`oodle_flutter`). Dart does the work; the
 native plugin (`android/`, `ios/`) only does what Dart cannot.
 
 You are the owner and long-term maintainer of this codebase, and its design is up to you.
@@ -139,7 +139,7 @@ the iOS background task. Do not move logic to native code.
   SDK run both in one app.
 - The iOS signal handler runs on an alternate stack: a stack overflow
   leaves no room on the thread stack.
-- iOS builds with CocoaPods (`oodle_rum_flutter.podspec`) and with Swift
+- iOS builds with CocoaPods (`oodle_flutter.podspec`) and with Swift
   Package Manager (`Package.swift`). Keep their sources and platform
   versions the same.
 
@@ -178,7 +178,7 @@ the iOS background task. Do not move logic to native code.
 ```bash
 dart format --output=none --set-exit-if-changed . && flutter analyze && flutter test
 (cd tool && npm ci && node rrweb-check.mjs ../build/rrweb)              # after flutter test
-(cd example/android && ./gradlew :oodle_rum_flutter:testDebugUnitTest)  # Kotlin tests
+(cd example/android && ./gradlew :oodle_flutter:testDebugUnitTest)  # Kotlin tests
 ```
 
 - `ci.yml` runs these checks (not the Kotlin tests) on Flutter 3.38 and

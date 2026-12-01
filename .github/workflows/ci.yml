@@ -84,7 +84,7 @@ jobs:
       # The Flutter build writes gradlew, so this step comes after it.
       - name: Run the Kotlin unit tests
         working-directory: example/android
-        run: ./gradlew --no-daemon :oodle_rum_flutter:testDebugUnitTest
+        run: ./gradlew --no-daemon :oodle_flutter:testDebugUnitTest
       # The release build fills most of the runner disk, and the emulator
       # needs room for its data partition.
       - name: Free disk space

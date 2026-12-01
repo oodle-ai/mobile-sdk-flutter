@@ -9,7 +9,7 @@
 DEVICE_SH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 if [ "$PLATFORM" = android ]; then
-  PKG=ai.oodle.oodle_rum_flutter_example
+  PKG=ai.oodle.oodle_flutter_example
   app_pid() { adb shell pidof "$PKG" 2> /dev/null | tr -d '\r' || true; }
   # Ends the app if it runs, and starts it. Sets START_MS to the start
   # time that the system measured.
@@ -111,7 +111,7 @@ if [ "$PLATFORM" = android ]; then
       END { printf "{\"total\":%d,\"janky\":%d,\"p90_ms\":%d}", t, j, p }'
   }
 else
-  BUNDLE=ai.oodle.oodleRumFlutterExample
+  BUNDLE=ai.oodle.oodleFlutterExample
   # The process name of the app, for the simulator log.
   PROCESS=Runner
   SIM="${SIMULATOR:-booted}"

@@ -7,7 +7,7 @@
 set -euo pipefail
 APP="${1:?app}"
 OUT="${2:?collector dir}"
-BUNDLE=ai.oodle.oodleRumFlutterExample
+BUNDLE=ai.oodle.oodleFlutterExample
 # The process name of the app.
 PROCESS=Runner
 

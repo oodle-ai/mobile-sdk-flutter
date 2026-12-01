@@ -5,7 +5,7 @@ name: Publish
 #
 # pub.dev automated publishing: pub.dev trusts the OIDC token of this
 # workflow, so the repository holds no pub.dev secret. Set up once, on
-# pub.dev/packages/oodle_rum_flutter/admin (after the first version is
+# pub.dev/packages/oodle_flutter/admin (after the first version is
 # published by hand): enable publishing from GitHub Actions for
 # oodle-ai/mobile-sdk-flutter with the tag pattern v{{version}}, and
 # require the GitHub Actions environment pub.dev. Create the environment

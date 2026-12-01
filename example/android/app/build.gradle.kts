@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "ai.oodle.oodle_rum_flutter_example"
+    namespace = "ai.oodle.oodle_flutter_example"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -15,7 +15,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "ai.oodle.oodle_rum_flutter_example"
+        applicationId = "ai.oodle.oodle_flutter_example"
         // The Oodle SDK needs API 24.
         minSdk = maxOf(24, flutter.minSdkVersion)
         targetSdk = flutter.targetSdkVersion

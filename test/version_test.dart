@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:oodle_rum_flutter/src/version.dart';
+import 'package:oodle_flutter/src/version.dart';
 
 void main() {
   test('sdkVersion matches pubspec.yaml', () {

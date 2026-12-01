@@ -2,13 +2,13 @@ import 'dart:io';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:oodle_rum_flutter/src/core/config.dart';
-import 'package:oodle_rum_flutter/src/core/native.dart';
-import 'package:oodle_rum_flutter/src/core/storage.dart';
-import 'package:oodle_rum_flutter/src/core/transport.dart';
-import 'package:oodle_rum_flutter/src/events/lifecycle.dart';
-import 'package:oodle_rum_flutter/src/events/vitals.dart' as vitals;
-import 'package:oodle_rum_flutter/src/rum.dart';
+import 'package:oodle_flutter/src/core/config.dart';
+import 'package:oodle_flutter/src/core/native.dart';
+import 'package:oodle_flutter/src/core/storage.dart';
+import 'package:oodle_flutter/src/core/transport.dart';
+import 'package:oodle_flutter/src/events/lifecycle.dart';
+import 'package:oodle_flutter/src/events/vitals.dart' as vitals;
+import 'package:oodle_flutter/src/rum.dart';
 
 import 'support/fake_core.dart';
 import 'support/rum_harness.dart';

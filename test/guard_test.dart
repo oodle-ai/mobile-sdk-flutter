@@ -1,8 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:oodle_rum_flutter/src/core/guard.dart';
-import 'package:oodle_rum_flutter/src/core/telemetry.dart';
+import 'package:oodle_flutter/src/core/guard.dart';
+import 'package:oodle_flutter/src/core/telemetry.dart';
 
 /// All files under [dir] whose name matches [ext].
 List<File> filesIn(String dir, RegExp ext) {

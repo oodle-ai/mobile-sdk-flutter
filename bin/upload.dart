@@ -4,7 +4,7 @@
 // it after each release build, with the same service, version and build
 // that the app sends.
 //
-//   dart run oodle_rum_flutter:upload --service <name> --version <version> ...
+//   dart run oodle_flutter:upload --service <name> --version <version> ...
 //
 // It uses dart:io only, so it runs from the app's package without
 // Flutter and adds no dependency to the app.
@@ -16,7 +16,7 @@ import 'dart:typed_data';
 
 const String usage = '''
 Usage:
-  dart run oodle_rum_flutter:upload --service <name> --version <version> [--build <build>]
+  dart run oodle_flutter:upload --service <name> --version <version> [--build <build>]
       [--r8-mapping <mapping.txt>] [--dart-symbols <dir or file.symbols>]
 
 Give --r8-mapping, --dart-symbols, or both.
@@ -256,7 +256,7 @@ Future<int> runUpload(
         if (response.statusCode < 200 || response.statusCode >= 300) {
           final shown = text.length > 500 ? text.substring(0, 500) : text;
           stderrSink.writeln(
-            'oodle_rum_flutter:upload: HTTP ${response.statusCode}: $shown',
+            'oodle_flutter:upload: HTTP ${response.statusCode}: $shown',
           );
           return 1;
         }
@@ -266,17 +266,17 @@ Future<int> runUpload(
         );
       }
     } on SocketException catch (e) {
-      stderrSink.writeln('oodle_rum_flutter:upload: ${e.message} ($url)');
+      stderrSink.writeln('oodle_flutter:upload: ${e.message} ($url)');
       return 1;
     } on HttpException catch (e) {
-      stderrSink.writeln('oodle_rum_flutter:upload: ${e.message} ($url)');
+      stderrSink.writeln('oodle_flutter:upload: ${e.message} ($url)');
       return 1;
     } finally {
       client.close(force: true);
     }
     return 0;
   } on UsageError catch (e) {
-    stderrSink.writeln('oodle_rum_flutter:upload: ${e.message}\n\n$usage');
+    stderrSink.writeln('oodle_flutter:upload: ${e.message}\n\n$usage');
     return 2;
   }
 }

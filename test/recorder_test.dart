@@ -6,14 +6,14 @@ import 'dart:io';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:oodle_rum_flutter/src/core/clock.dart';
-import 'package:oodle_rum_flutter/src/core/config.dart';
-import 'package:oodle_rum_flutter/src/core/privacy.dart';
-import 'package:oodle_rum_flutter/src/core/session.dart';
-import 'package:oodle_rum_flutter/src/replay/recorder.dart';
-import 'package:oodle_rum_flutter/src/replay/rrweb.dart';
-import 'package:oodle_rum_flutter/src/widgets/oodle_privacy.dart';
-import 'package:oodle_rum_flutter/src/widgets/oodle_rum_app.dart';
+import 'package:oodle_flutter/src/core/clock.dart';
+import 'package:oodle_flutter/src/core/config.dart';
+import 'package:oodle_flutter/src/core/privacy.dart';
+import 'package:oodle_flutter/src/core/session.dart';
+import 'package:oodle_flutter/src/replay/recorder.dart';
+import 'package:oodle_flutter/src/replay/rrweb.dart';
+import 'package:oodle_flutter/src/widgets/oodle_privacy.dart';
+import 'package:oodle_flutter/src/widgets/oodle_rum_app.dart';
 
 const rootKey = Key('replay-root');
 

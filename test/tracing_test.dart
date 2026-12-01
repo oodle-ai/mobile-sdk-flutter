@@ -1,13 +1,13 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:oodle_rum_flutter/src/core/config.dart';
-import 'package:oodle_rum_flutter/src/core/ids.dart';
-import 'package:oodle_rum_flutter/src/core/otlp.dart';
-import 'package:oodle_rum_flutter/src/core/tracing.dart';
-import 'package:oodle_rum_flutter/src/core/transport.dart';
-import 'package:oodle_rum_flutter/src/events/resources.dart';
-import 'package:oodle_rum_flutter/src/events/spans.dart';
+import 'package:oodle_flutter/src/core/config.dart';
+import 'package:oodle_flutter/src/core/ids.dart';
+import 'package:oodle_flutter/src/core/otlp.dart';
+import 'package:oodle_flutter/src/core/tracing.dart';
+import 'package:oodle_flutter/src/core/transport.dart';
+import 'package:oodle_flutter/src/events/resources.dart';
+import 'package:oodle_flutter/src/events/spans.dart';
 
 import 'support/rum_harness.dart';
 
@@ -115,7 +115,7 @@ void main() {
                     },
                     {'not': 'a span'},
                   ],
-                  name: 'oodle_rum_flutter',
+                  name: 'oodle_flutter',
                   version: '0.1.0',
                 ),
               )
@@ -126,7 +126,7 @@ void main() {
       final scope =
           (first['scopeSpans']! as List<Object?>).single!
               as Map<String, Object?>;
-      expect(scope['scope'], {'name': 'oodle_rum_flutter', 'version': '0.1.0'});
+      expect(scope['scope'], {'name': 'oodle_flutter', 'version': '0.1.0'});
       expect(scope['spans'], [
         {'spanId': '1'},
         {'spanId': '3'},

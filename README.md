@@ -1,4 +1,4 @@
-# oodle_rum_flutter
+# oodle_flutter
 
 Real User Monitoring for Flutter apps on [Oodle](https://oodle.ai). It
 records screen views, taps, network requests, Dart errors, native
@@ -18,7 +18,7 @@ browser SDK and the React Native SDK.
 ## Install
 
 ```bash
-flutter pub add oodle_rum_flutter
+flutter pub add oodle_flutter
 ```
 
 Build the app again after you add the package: it has native code.
@@ -27,7 +27,7 @@ Build the app again after you add the package: it has native code.
 
 ```dart
 import 'package:flutter/material.dart';
-import 'package:oodle_rum_flutter/oodle_rum_flutter.dart';
+import 'package:oodle_flutter/oodle_flutter.dart';
 
 const config = OodleRumConfig(
   instanceId: '<OODLE_INSTANCE_ID>',
@@ -97,7 +97,7 @@ returns `false`, logs the reason, and the SDK stays off.
 ## API
 
 ```dart
-import 'package:oodle_rum_flutter/oodle_rum_flutter.dart';
+import 'package:oodle_flutter/oodle_flutter.dart';
 
 OodleRum.runApp(config, appRunner, onError: ...)  // Future<void>
 OodleRum.init(config)                            // Future<bool>
@@ -436,7 +436,7 @@ flutter build apk --release --obfuscate --split-debug-info=build/symbols
 
 export OODLE_API_URL=https://<API_DOMAIN> OODLE_INSTANCE=<INSTANCE_ID> OODLE_API_KEY=<API_KEY>
 
-dart run oodle_rum_flutter:upload --service my-app --version 1.4.0 --build 112 \
+dart run oodle_flutter:upload --service my-app --version 1.4.0 --build 112 \
   --r8-mapping build/app/outputs/mapping/release/mapping.txt \
   --dart-symbols build/symbols
 ```
@@ -495,7 +495,7 @@ flutter test
 (cd tool && npm ci && node rrweb-check.mjs ../build/rrweb)
 
 # The Kotlin unit tests of the Android plugin:
-(cd example/android && ./gradlew :oodle_rum_flutter:testDebugUnitTest)
+(cd example/android && ./gradlew :oodle_flutter:testDebugUnitTest)
 
 # A local collector on :4318 that writes what it receives:
 node tool/mock-collector.mjs --out .collector
