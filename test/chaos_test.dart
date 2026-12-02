@@ -321,6 +321,22 @@ void main() {
     await h.dispose();
   });
 
+  test('waits for the native calls of init at the same time', () async {
+    final h = await startRum(init: false);
+    native = BrokenNative('hangs');
+    var done = false;
+    guardFuture(OodleRum.init(chaosConfig).then((_) => done = true));
+    // Each native call gives its fallback after 2 s. One after another,
+    // the four calls of init held the app's start for 8 s.
+    await h.time.advance(2100);
+    expect(
+      done,
+      isTrue,
+      reason: 'init must not wait for each native call in turn',
+    );
+    await h.dispose();
+  });
+
   test(
     'gives the errors of the app to onError, as runZonedGuarded does',
     () async {

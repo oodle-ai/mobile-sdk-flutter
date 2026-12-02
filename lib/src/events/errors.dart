@@ -352,9 +352,10 @@ R runWithConsoleTracking<R>(R Function() body) {
 // --- Crash from the previous run, and native stalls ---
 
 /// Sends the native crash that ended the last run, on the session it
-/// happened in.
-Future<void> reportPendingCrash() async {
-  final crash = await native.consumePendingCrash();
+/// happened in. [pending] is the crash when init() read it already, at
+/// the same time as its other native calls.
+Future<void> reportPendingCrash([Future<NativeCrash?>? pending]) async {
+  final crash = await (pending ?? native.consumePendingCrash());
   if (crash == null) return;
   final last = loadLastContext();
   if (last != null && !last.sampled) return;
