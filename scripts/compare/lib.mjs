@@ -10,7 +10,7 @@ import { readNdjson } from '../ci/collector-lib.mjs';
  *   (view|action|error|resource|long_task|...), session, view, screen,
  *   seq and active (view updates), action_type, name (action name or error
  *   message), error_source, is_crash, url, time_spent_ms, duration_ms
- *   (long tasks), ts (ms).
+ *   (long tasks), ts (ms), start (ms, the start of a view).
  */
 export function fromOodle(e) {
   const type = e.event_type;
@@ -32,6 +32,7 @@ export function fromOodle(e) {
     time_spent_ms: e.view_time_spent_ms,
     duration_ms: e.long_task_duration_ms,
     ts: Date.parse(e.timestamp),
+    start: type === 'view' && e.view_start ? Date.parse(e.view_start) : undefined,
   };
 }
 
@@ -63,6 +64,9 @@ export function fromReference(e) {
     time_spent_ms: typeof e.view?.time_spent === 'number' ? e.view.time_spent / 1e6 : undefined,
     duration_ms: typeof e.long_task?.duration === 'number' ? e.long_task.duration / 1e6 : undefined,
     ts: Number(e.date),
+    // The date of a full view event is the start of the view. A partial
+    // update has only the fields that changed.
+    start: e.type === 'view' ? Number(e.date) : undefined,
   };
 }
 

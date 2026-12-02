@@ -1,1 +1,6 @@
-[]
+[
+  {
+    "check": "taps (reference)",
+    "reason": "the reference SDK finds the InkWell of each tab but no label for it, and names each tap InkWell(unknown). Oodle names the tab from its semantics label (the taps check)."
+  }
+]
