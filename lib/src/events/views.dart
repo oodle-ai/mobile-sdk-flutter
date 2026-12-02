@@ -76,6 +76,14 @@ class _ActiveView extends ViewInfo {
   /// The app went to the background after the view started. A first
   /// frame after that is not the load time of the view.
   bool wasPaused = false;
+
+  /// When the app went to the background, while it is away. The time of
+  /// the view stops there.
+  int? pausedAtMs;
+
+  /// The time that the app was away from this view, in earlier trips to
+  /// the background. It is not time on the screen.
+  int awayMs = 0;
   int? appStartMs;
   String? appStartType;
   int? ttfdMs;
@@ -93,8 +101,8 @@ class _ActiveView extends ViewInfo {
 _ActiveView? _active;
 
 /// The view that the app left when it went to the background. It goes on
-/// when the app returns ([resumeViews]), as one view, as other RUM SDKs
-/// count it.
+/// when the app returns ([resumeViews]), as one view. Its time stops while
+/// the app is away.
 _ActiveView? _paused;
 Timer? _refreshTimer;
 Timer? _throttleTimer;
@@ -198,10 +206,13 @@ Map<String, Object?> _vitalsFields(_VitalsAcc acc) {
   return out;
 }
 
-/// Time since the view started, the time in the background included, as
-/// other RUM SDKs count it for a view that the app returns to.
+/// Time on the screen since the view started. The time that the app was
+/// in the background is not in it: the view goes on when the app returns
+/// ([resumeViews]), but its time stops while the app is away, as the
+/// reference SDK counts it (it closes the view at the background).
 int _timeSpentMs(_ActiveView v, int now) {
-  final d = now - v.startMs;
+  final end = v.pausedAtMs ?? now;
+  final d = end - v.startMs - v.awayMs;
   return d < 0 ? 0 : d;
 }
 
@@ -469,13 +480,15 @@ void pauseViews() {
   if (v == null) return;
   _send(v, false);
   v.wasPaused = true;
+  v.pausedAtMs = nowMs();
   _paused = v;
   _active = null;
   _stopRefresh();
 }
 
 /// The app is back: the view that it left goes on, with its id and
-/// start, as other RUM SDKs do. When the session ended while the app was
+/// start, as the React Native reference SDK does. Its time spent does not
+/// include the time away ([_timeSpentMs]). When the session ended while the app was
 /// away, a new view starts, which starts the new session.
 void resumeViews() {
   final v = _paused;
@@ -488,10 +501,16 @@ void resumeViews() {
     startView(v.key, name: v.name, attributes: v.attributes);
     return;
   }
-  // A return to the app is activity, and the vitals of the time away are
+  // A return to the app is activity, and the vitals and the time away are
   // not the view's.
   getSession(true);
   _resetVitals(v);
+  final pausedAt = v.pausedAtMs;
+  if (pausedAt != null) {
+    final away = nowMs() - pausedAt;
+    if (away > 0) v.awayMs += away;
+    v.pausedAtMs = null;
+  }
   _active = v;
   setCurrentViewInfo(v);
   _send(v, false);
