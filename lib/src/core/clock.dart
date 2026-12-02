@@ -10,6 +10,14 @@ import 'dart:io' show HttpDate;
 /// are noise.
 const int _minOffsetMs = 2000;
 
+/// The server read its clock at some time in the round trip; the SDK
+/// takes the middle, so the error is up to half the round trip. A longer
+/// round trip says little: a send that was open while the OS stopped the
+/// app in the background has a round trip of the time away. Its half is
+/// an error of minutes or hours in each timestamp until the next answer.
+/// Up to this time, the error stays under [_minOffsetMs].
+const int _maxRoundTripMs = 2000;
+
 /// The collector's clock is right. A `Date` header outside these years
 /// comes from something on the way (a captive portal, a proxy), and is
 /// not used.
@@ -49,7 +57,10 @@ void observeServerDate(String? header, int sentAt, int receivedAt) {
   } catch (_) {
     return;
   }
-  if (server < _minServerMs || server >= _maxServerMs || receivedAt < sentAt) {
+  if (server < _minServerMs ||
+      server >= _maxServerMs ||
+      receivedAt < sentAt ||
+      receivedAt - sentAt > _maxRoundTripMs) {
     return;
   }
   // The header drops the milliseconds, so the server time is in the
