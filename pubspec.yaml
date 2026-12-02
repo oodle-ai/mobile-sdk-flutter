@@ -2,7 +2,7 @@ name: oodle_flutter
 description: >-
   Oodle Real User Monitoring for Flutter apps: sessions, views, actions,
   errors, crashes, resources, vitals and session replay.
-version: 0.1.0
+version: 0.1.1
 homepage: https://docs.oodle.ai/integrations/rum/flutter
 repository: https://github.com/oodle-ai/mobile-sdk-flutter
 issue_tracker: https://github.com/oodle-ai/mobile-sdk-flutter/issues
