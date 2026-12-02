@@ -92,10 +92,44 @@ void main() {
       last['view_update_seq']! as int,
       greaterThan(out['view_update_seq']! as int),
     );
-    expect(
-      last['view_time_spent_ms']! as int,
-      greaterThanOrEqualTo((out['view_time_spent_ms']! as int) + 60000),
-    );
+    // The time away is not time on the screen: the time spent goes on
+    // from where it stopped.
+    final outMs = out['view_time_spent_ms']! as int;
+    expect(last['view_time_spent_ms']! as int, greaterThanOrEqualTo(outMs));
+    expect(last['view_time_spent_ms']! as int, lessThan(outMs + 60000));
+  });
+
+  test('gives a view no time for each trip to the background', () async {
+    OodleRum.startView('trips-key', name: 'Trips');
+    await h.time.advance(1000);
+    for (var i = 0; i < 2; i++) {
+      onAppLifecycleState(AppLifecycleState.paused);
+      await h.time.advance(60000);
+      onAppLifecycleState(AppLifecycleState.resumed);
+      await h.time.advance(1000);
+    }
+    // A new screen closes the view: 3 s on the screen, 2 min away.
+    OodleRum.startView('next-key', name: 'Next');
+    await h.settle();
+    final closing = viewsOf(
+      'Trips',
+    ).singleWhere((v) => v['view_is_active'] == 0);
+    expect(closing['view_time_spent_ms'], 3000);
+  });
+
+  test('closes a view that the app left with the time before it '
+      'left', () async {
+    OodleRum.startView('left-key', name: 'Left');
+    await h.time.advance(2000);
+    onAppLifecycleState(AppLifecycleState.paused);
+    await h.time.advance(60000);
+    // A screen that starts while the app is away closes the view.
+    OodleRum.startView('next-key', name: 'Next');
+    await h.settle();
+    final closing = viewsOf(
+      'Left',
+    ).singleWhere((v) => v['view_is_active'] == 0);
+    expect(closing['view_time_spent_ms'], 2000);
   });
 
   test('ignores inactive and hidden', () async {
@@ -134,6 +168,8 @@ void main() {
     final closed = viewsOf('Away').where((v) => v['view_id'] == viewBefore);
     expect(closed.last['session_id'], before);
     expect(closed.last['view_is_active'], 0);
+    // Its time stops where the app left it.
+    expect(closed.last['view_time_spent_ms'], lessThan(16 * 60000));
   });
 
   test('writes the outbox, the session and the context at once on the way '

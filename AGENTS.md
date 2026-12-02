@@ -155,8 +155,14 @@ the iOS background task. Do not move logic to native code.
   work passes `activity: false`; otherwise an app left open on one screen
   starts a new session every 15 minutes. Each launch starts a session of
   its own, linked to the last one.
-- A return to the app goes on with the view it left. Each view is closed
-  once: readers take a view's vitals from its closing update.
+- A return to the app goes on with the view it left, but the view's time
+  stops while the app is away: time spent is the time on the screen.
+  Each view is closed once: readers take a view's vitals from its
+  closing update.
+- The clock offset (`clock.dart`) comes only from answers with a round
+  trip of 2 s or less. An answer that the app read after the OS stopped
+  it in the background moved every later timestamp back by half the
+  time away.
 - A tap is a short touch on a widget with a live tap handler, as in the
   reference SDK. `OodleRumApp` uses a translucent `Listener` and never
   joins the gesture arena. `tap_fiber_missing` counts touches with no
@@ -203,6 +209,13 @@ dart format --output=none --set-exit-if-changed . && flutter analyze && flutter 
   which is right, do what the reference SDK does, as its data shows.
   `parity-allowlist.json` explains each known difference; an entry with
   `"reference": "sentry"` is for the second reference SDK.
+  The views of the two SDKs are paired in the order of their start.
+  `view-chain` fails when an Oodle view is not closed when the next one
+  starts. The reference SDK leaves about one view of each launch open,
+  or closes it late (`view-chain (reference)`), so `time-spent` compares
+  only pairs that both SDKs closed in time. The reference SDK reports a
+  block of the UI thread twice (from native code and from Dart):
+  `long-tasks` counts tasks within 100 ms of each other once.
 - A second reference SDK (`example/lib/telemetry/sentry.dart`) is a peer
   of the first: `REFERENCE=sentry scripts/compare/run.sh`, providers
   `sentry` and `both-sentry`. It has no view or action events. Its

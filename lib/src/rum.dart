@@ -168,10 +168,17 @@ Future<bool> _initUnchecked(OodleRumConfig input) async {
   setConsentState(config.trackingConsent);
   // Native calls need the binding.
   guardVoid(WidgetsFlutterBinding.ensureInitialized);
-  // Storage and device facts first: the first event reads both.
-  await initStorage(() => _bounded(native.getStorageDir, null));
-  await _bounded<Object?>(initDeviceInfo, null);
-  await _bounded<Object?>(() => guardAsync(refreshConnectivity, null), null);
+  // Storage and device facts first: the first event reads both. These
+  // native calls do not need each other, so they run at the same time:
+  // each is a trip to a native thread and back, and the app waits for
+  // init() before its first frame. The crash of the last run is read now
+  // too, and reported below, after the config is set.
+  final pendingCrash = _bounded<NativeCrash?>(native.consumePendingCrash, null);
+  await Future.wait<void>([
+    initStorage(() => _bounded(native.getStorageDir, null)),
+    _bounded<Object?>(initDeviceInfo, null),
+    _bounded<Object?>(() => guardAsync(refreshConnectivity, null), null),
+  ]);
 
   setVerbosity(config.verbosity);
   setConfig(config);
@@ -203,7 +210,7 @@ Future<bool> _initUnchecked(OodleRumConfig input) async {
   // The crash report reads the context that the last run saved, so it
   // goes before anything in this run saves a new one.
   await _bounded<Object?>(
-    () => guardAsync(errors.reportPendingCrash, null),
+    () => guardAsync(() => errors.reportPendingCrash(pendingCrash), null),
     null,
   );
   if (config.nativeCrashReporting) guardFuture(native.enableCrashReporting());

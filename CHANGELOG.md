@@ -9,6 +9,27 @@
   with a semantics label above its `InkWell` was named `InkWell(unknown)`.
   A label above an element that holds other widgets too names that group,
   so it does not name each target in it.
+- The time spent on a view (`view_time_spent_ms`) does not include the
+  time in the background. A view that the app returns to goes on as one
+  view, as before, but its time stops while the app is away. Before, a
+  screen left open in the background for an hour had an hour of time on
+  it. The closing update of a view that the app left (a new screen or a
+  new session after the return) has the time until the app left it.
+- Timestamps stay right after a return to the app. The SDK corrects the
+  device clock from the `Date` header of the collector's answers. An
+  answer that the app read after the OS stopped it in the background
+  had a round trip of the time away, and the SDK moved all later
+  timestamps back by half of it, until the next answer. In the compare
+  runs, the start of a view moved by 2 to 6 s on iOS. Answers with a
+  round trip of more than 2 s are not used now.
+
+### Performance
+
+- `init` asks the native plugin for the storage directory, the device
+  facts, the connectivity and the crash of the last run at the same time,
+  not one after another. Each is a trip to a native thread and back, and
+  `OodleRum.runApp` waits for `init` before the app's first frame. When
+  the plugin does not answer, `init` waits 2 s, not 8 s.
 
 ## 0.1.0
 

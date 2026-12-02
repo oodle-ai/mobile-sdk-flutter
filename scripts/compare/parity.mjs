@@ -168,6 +168,45 @@ const spanKey = (traceId, spanId) => `${traceId}-${spanId}`;
 const spansById = groupBy(spans, (s) => spanKey(s.traceId, s.spanId));
 const path0 = (url) => String(url).replace(/^[a-z]+:\/\/[^/]+/, '').replace(/\?.*$/, '');
 
+/** The views of a launch in the order of their start, each with its last update. */
+const viewsInOrder = (ev) => lastViewUpdates(ev).sort((a, b) => (a.start ?? 0) - (b.start ?? 0));
+/** A view ends within this time of the start of the next one. */
+const CHAIN_MS = 1000;
+/**
+ * The view at [i] is closed and ends when the next view starts: one
+ * screen follows the other. Only the last view of a launch can be open
+ * (the app was ended, or went on with it after a return).
+ */
+const chained = (views, i) =>
+  i + 1 < views.length &&
+  views[i].active === false &&
+  Math.abs((views[i].start ?? 0) + (views[i].time_spent_ms ?? 0) - (views[i + 1].start ?? 0)) <= CHAIN_MS;
+/**
+ * The screens of a launch in order. A view of the same screen as the one
+ * before is the same screen again: the reference SDK starts a new view
+ * when the app returns from the background, and Oodle goes on with the
+ * view that the app left.
+ */
+const screenOrder = (views) =>
+  views
+    .map((v) => v.screen)
+    .filter((s, i, all) => i === 0 || s !== all[i - 1])
+    .join(' > ');
+/**
+ * Long tasks, with tasks that start within 100 ms of each other counted
+ * once. The reference SDK reports a block of the UI thread twice: from its
+ * native code (a duration with a fraction of a millisecond) and from Dart.
+ */
+const LONG_TASK_SAME_MS = 100;
+const longTasksOf = (ev) => {
+  const out = [];
+  for (const t of ev.filter((e) => e.type === 'long_task').sort((a, b) => a.ts - b.ts)) {
+    if (out.length && t.ts - out.at(-1).ts <= LONG_TASK_SAME_MS) continue;
+    out.push(t);
+  }
+  return out;
+};
+
 for (const launch of launches) {
   // Each SDK must have sent the action that marks the launch once.
   const session = {};
@@ -283,7 +322,20 @@ for (const launch of launches) {
     }
   }
   check('screens', 'must', (ev) => [...new Set(lastViewUpdates(ev).map((v) => v.screen))].sort().join(', '));
-  check('views', 'info', (ev) => lastViewUpdates(ev).length);
+  check('views', 'info', (ev) => screenOrder(viewsInOrder(ev)));
+  // Oodle closes each view when the next one starts, with the time on its
+  // screen: a view that is not closed, or whose time runs past the start
+  // of the next one, has a wrong time spent and wrong vitals. A
+  // difference in the timestamps of one view also breaks the chain.
+  const [oodleBreaks, referenceBreaks] = per((ev) => {
+    const views = viewsInOrder(ev);
+    const breaks = views.slice(0, -1).filter((_, i) => !chained(views, i));
+    return breaks.map((v) => v.screen).join(', ') || 'none';
+  });
+  compare('view-chain', 'must', launch, oodleBreaks, 'none', oodleBreaks === 'none', [
+    'Oodle: views not closed when the next started',
+    'expected',
+  ]);
   if (second) {
     // ANRs (Android) and app hangs (iOS) of the launch. The walk blocks the
     // UI isolate for less than either SDK's threshold, so both are usually
@@ -293,8 +345,13 @@ for (const launch of launches) {
     // The second reference SDK has no view time, no closed views and no
     // long tasks (it measures slow frames in transactions), so these
     // checks are for the first reference SDK only.
-    check('views-closed', 'info', (ev) => lastViewUpdates(ev).filter((v) => v.active === false).length);
-    check('long-tasks', 'info', (ev) => ev.filter((e) => e.type === 'long_task').length);
+    // The reference SDK leaves about one view of a launch open, or closes
+    // it late, with the time of the next screens in it.
+    compare('view-chain (reference)', 'info', launch, referenceBreaks, 'none', referenceBreaks === 'none', [
+      'reference: views not closed when the next started',
+      'expected',
+    ]);
+    check('long-tasks', 'info', (ev) => longTasksOf(ev).length);
   }
 
   // The walk blocks the UI isolate for 400 ms just after the action
@@ -319,28 +376,39 @@ for (const launch of launches) {
     ]);
   }
 
-  // Time on each screen, from the last update of each closed view. Equal
-  // when within 1 s or 15%. A view that is still open at the end of the
-  // launch has the time of the last update that each SDK sent before the
-  // app was ended or paused. That time tells when the SDK sent, not how
-  // long the screen was on, and the reference SDK loses the last updates
-  // of an app ended in the background.
-  const [oodleTime, referenceTime] = per((ev) => {
-    const t = {};
-    for (const v of lastViewUpdates(ev)) {
-      if (v.active !== false) continue;
-      t[v.screen] = (t[v.screen] ?? 0) + (v.time_spent_ms ?? 0);
+  // Time on each screen. The views of the two SDKs are paired in the order
+  // of their start, and a pair counts only when both views are chained
+  // (closed when the next view started). A view still open at the end of
+  // the launch has the time of the last update that the SDK sent before
+  // the app was ended or paused: that time tells when the SDK sent, not
+  // how long the screen was on. A view that the reference SDK did not
+  // close, or closed late (view-chain (reference)), has no time to compare.
+  // Equal when within 1 s or 15%.
+  if (!second) {
+    const [oodleViews, referenceViews] = per(viewsInOrder);
+    const oodleTime = {};
+    const referenceTime = {};
+    let left = 0;
+    for (let i = 0; i < Math.min(oodleViews.length, referenceViews.length); i++) {
+      if (oodleViews[i].screen !== referenceViews[i].screen) break;
+      if (!chained(oodleViews, i) || !chained(referenceViews, i)) {
+        left++;
+        continue;
+      }
+      const screen = oodleViews[i].screen;
+      oodleTime[screen] = (oodleTime[screen] ?? 0) + (oodleViews[i].time_spent_ms ?? 0);
+      referenceTime[screen] = (referenceTime[screen] ?? 0) + (referenceViews[i].time_spent_ms ?? 0);
     }
-    return t;
-  });
-  const screens = [...new Set([...Object.keys(oodleTime), ...Object.keys(referenceTime)])].sort();
-  const close = screens.every((s) => {
-    const a = oodleTime[s] ?? 0;
-    const b = referenceTime[s] ?? 0;
-    return Math.abs(a - b) <= Math.max(1000, 0.15 * Math.max(a, b));
-  });
-  const fmt = (t) => screens.map((s) => `${s} ${Math.round((t[s] ?? 0) / 100) / 10}s`).join(', ');
-  if (!second) compare('time-spent', 'info', launch, fmt(oodleTime), fmt(referenceTime), close);
+    const screens = [...new Set([...Object.keys(oodleTime), ...Object.keys(referenceTime)])].sort();
+    const close = screens.every((s) => {
+      const a = oodleTime[s] ?? 0;
+      const b = referenceTime[s] ?? 0;
+      return Math.abs(a - b) <= Math.max(1000, 0.15 * Math.max(a, b));
+    });
+    const fmt = (t) => screens.map((s) => `${s} ${Math.round((t[s] ?? 0) / 100) / 10}s`).join(', ');
+    const note = left ? ` (${left} views left out)` : '';
+    compare('time-spent', 'info', launch, fmt(oodleTime) + note, fmt(referenceTime) + note, close);
+  }
 
   const [oodleReplay, referenceReplay] = SDKS.map((sdk) => (session[sdk] ? (replayBySession[sdk].get(session[sdk]) ?? []) : []));
   // Each SDK against what the run expects: a replay with a full snapshot
