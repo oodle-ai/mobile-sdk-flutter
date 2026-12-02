@@ -398,16 +398,25 @@ void main() {
   ) async {
     final later = <void Function()>[];
     replayLater = later.add;
+    // A slice ends after `walkSliceMs` of real time, so a slow machine can
+    // need more than one slice for this walk. Run each turn until no turn
+    // is left.
+    void runLater() {
+      while (later.isNotEmpty) {
+        later.removeAt(0)();
+      }
+    }
+
     await pumpScreen(tester, const Text('Sliced'));
     initReplay();
-    // The walk ended in its first slice; the diff waits for its turn.
+    // The walk waits for a later turn: for its next slice or for the diff.
     flushReplay();
     expect(host.queued, isEmpty);
     expect(later, hasLength(1));
     // A capture while one runs does not start a second walk.
     captureNow();
     expect(later, hasLength(1));
-    later.removeAt(0)();
+    runLater();
     flushReplay();
     expect(types(host.events), [EventType.meta, EventType.fullSnapshot]);
     expect(jsonEncode(host.events), contains('Sliced'));
@@ -417,7 +426,7 @@ void main() {
     expect(later, hasLength(1));
     // The app goes to the background before the diff: it sends nothing.
     onReplayBackground();
-    later.removeAt(0)();
+    runLater();
     flushReplay();
     expect(jsonEncode(host.events), isNot(contains('Gone')));
   });
