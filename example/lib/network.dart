@@ -68,3 +68,18 @@ Future<String> collectorGet(String url, {Duration? timeout}) async {
     client.close(force: true);
   }
 }
+
+/// A POST of JSON to the control channel of the mock collector, as
+/// [collectorGet].
+Future<void> collectorPost(String url, String body) async {
+  final client = HttpClient();
+  try {
+    final req = await client.postUrl(Uri.parse(url));
+    req.headers.contentType = ContentType.json;
+    req.write(body);
+    final res = await req.close();
+    await res.drain<void>();
+  } finally {
+    client.close(force: true);
+  }
+}

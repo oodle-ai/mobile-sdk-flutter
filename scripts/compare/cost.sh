@@ -22,7 +22,8 @@
 #   often), LAUNCHES per provider and round (default 10, as soak.sh), STEPS
 #   (default 12), PROVIDERS (default "none oodle reference"; "none oodle
 #   sentry" measures the second reference SDK; scripts/compare/run.sh sets
-#   it from REFERENCE), SDK_SETTINGS (default shipped),
+#   it from REFERENCE; "none sentry both-sentry" measures what Oodle adds
+#   to an app that has it), STEPS, STEP_MS, ROWS and VITALS (soak.sh), SDK_SETTINGS (default shipped),
 #   PROFILE (iOS, on|off, default on): after the rounds, PROFILE_LAUNCHES
 #   (default 2) more launches of each provider with macOS `sample` on the
 #   app, in <collector dir>/profile. ui-thread-profile.mjs adds what runs

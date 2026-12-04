@@ -5,6 +5,7 @@ import 'config.dart';
 import 'model.dart';
 import 'network.dart';
 import 'telemetry/telemetry.dart';
+import 'vitals.dart';
 
 /// The time that each walk blocks the UI isolate. It is two times the
 /// long task threshold that the fixture gives both SDKs (200 ms), so a
@@ -60,6 +61,8 @@ void Function() runSoak(
   int steps,
   GoTo go, {
   bool tapWindow = false,
+  int stepMs = 800,
+  bool vitals = false,
 }) {
   var stopped = false;
   final next = seededRandom(seed);
@@ -70,8 +73,9 @@ void Function() runSoak(
     telemetry.action('scenario:$name', {'seed': seed});
     var tab = 'Home';
     final tapStep = (steps + 1) ~/ 2;
+    final measured = vitals ? (Vitals()..start()) : null;
     for (var n = 1; n <= steps && !stopped; n++) {
-      await wait(400 + (next() * 800).floor());
+      await wait(stepMs ~/ 2 + (next() * stepMs).floor());
       if (stopped) return;
       if (tapWindow && n == tapStep) {
         await waitForTaps(name);
@@ -84,6 +88,7 @@ void Function() runSoak(
         final others = tabs.where((t) => t != tab).toList();
         tab = others[(next() * others.length).floor()];
         go(tab);
+        measured?.navigated();
       } else if (r < 0.7) {
         telemetry.action('Soak action $n', {'step': n});
       } else if (r < 0.8) {
@@ -91,13 +96,17 @@ void Function() runSoak(
           'step': n,
         });
       } else {
+        final sent = Stopwatch()..start();
         try {
           await appGet('$apiUrl/soak/$n?seed=$seed');
+          measured?.requested(sent.elapsedMicroseconds / 1000);
         } catch (_) {
           // The walk goes on without the answer, as an app does offline.
         }
       }
     }
+    // Before the forced block, which would hide the app's own slow frames.
+    measured?.report(name);
     if (stopped) return;
     telemetry.action('soak:long-task:$name');
     blockUiIsolate(forcedBlockMs);

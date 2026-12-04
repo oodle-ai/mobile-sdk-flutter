@@ -8,7 +8,9 @@ import 'screens/comms.dart';
 import 'screens/home.dart';
 import 'screens/more.dart';
 import 'screens/orders.dart';
+import 'screens/rows.dart';
 import 'telemetry/telemetry.dart';
+import 'vitals.dart';
 
 const Color _accent = Color(0xff1f6feb);
 
@@ -88,8 +90,12 @@ class _FieldworkAppState extends State<FieldworkApp> {
             settings: RouteSettings(name: tab),
             transitionDuration: Duration.zero,
             reverseTransitionDuration: Duration.zero,
-            pageBuilder: (context, _, _) =>
-                _TabPage(tab: tab, status: widget.status, go: _go),
+            pageBuilder: (context, _, _) => _TabPage(
+              tab: tab,
+              status: widget.status,
+              go: _go,
+              rows: widget.scenario.rows,
+            ),
           );
         },
       ),
@@ -127,11 +133,17 @@ class _TabObserver extends NavigatorObserver {
 }
 
 class _TabPage extends StatelessWidget {
-  const _TabPage({required this.tab, required this.status, required this.go});
+  const _TabPage({
+    required this.tab,
+    required this.status,
+    required this.go,
+    required this.rows,
+  });
 
   final String tab;
   final ValueNotifier<String> status;
   final GoTo go;
+  final int rows;
 
   Widget _screen() => switch (tab) {
     'Orders' => const OrdersScreen(),
@@ -165,6 +177,8 @@ class _TabPage extends StatelessWidget {
               ),
             ),
             Expanded(child: _screen()),
+            // Each tab is a new route, so a screen change builds all of it.
+            if (rows > 0) Expanded(child: Rows(count: rows)),
             _TabBar(current: tab, go: go),
           ],
         ),
@@ -193,24 +207,29 @@ class _TabBar extends StatelessWidget {
               // scripts/ci/device.sh). The label is the whole accessible
               // name of the tab, so the element is found by it on both
               // platforms.
-              child: Semantics(
-                label: t,
-                button: true,
-                selected: t == current,
-                excludeSemantics: true,
-                onTap: () => go(t),
-                child: InkWell(
+              child: Listener(
+                onPointerUp: (_) => touched(),
+                child: Semantics(
+                  label: t,
+                  button: true,
+                  selected: t == current,
+                  excludeSemantics: true,
                   onTap: () => go(t),
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Text(
-                      t,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: t == current ? _accent : const Color(0xff666666),
-                        fontWeight: t == current
-                            ? FontWeight.w700
-                            : FontWeight.w400,
+                  child: InkWell(
+                    onTap: () => go(t),
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Text(
+                        t,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: t == current
+                              ? _accent
+                              : const Color(0xff666666),
+                          fontWeight: t == current
+                              ? FontWeight.w700
+                              : FontWeight.w400,
+                        ),
                       ),
                     ),
                   ),

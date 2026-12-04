@@ -76,7 +76,7 @@ export function appImages(text) {
 }
 
 function providerOf(file) {
-  return /^soak-([a-z]+)-/.exec(path.basename(file))?.[1] ?? 'unknown';
+  return /^soak-(both-sentry|[a-z]+)-/.exec(path.basename(file))?.[1] ?? 'unknown';
 }
 
 export function report(dir, top = 12) {

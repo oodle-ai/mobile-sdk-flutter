@@ -562,6 +562,21 @@ In CI, `compare.yml` runs each day with the first reference SDK (replay
 on and off) and with the second one (replay on). Start it by hand with
 the input `reference` to choose the reference SDK.
 
+To measure what Oodle adds to an app that already has a reference SDK,
+run the cost part with no SDK, that SDK alone and both together. The
+load settings and the app's own measures of its response (frames,
+screen change, tap and request times) are optional:
+
+```bash
+gh workflow run compare.yml -f reference=sentry \
+  -f providers="none sentry both-sentry" -f rows=200 -f vitals=on
+```
+
+For a local run, set `PROVIDERS`, `COST_STEPS`, `COST_STEP_MS`,
+`COST_ROWS` and `COST_VITALS` for `run.sh`. `scripts/compare/report.mjs`
+makes one chart for each measure from the `cost.json` files of runs with
+different loads.
+
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).

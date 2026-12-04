@@ -23,16 +23,18 @@
 // Writes <out>/cost.json and <out>/cost.md (and the GitHub step summary).
 import fs from 'node:fs';
 import path from 'node:path';
-import { opt, outDir } from '../ci/collector-lib.mjs';
+import { opt, outDir, readNdjson } from '../ci/collector-lib.mjs';
 import { groupBy, median, percentile, readLaunchTimes, readLaunches, readRequests, writeReport } from './lib.mjs';
 
 const out = outDir();
 const platform = opt('platform', 'android');
 const times = readLaunchTimes(out);
-// The parity launches (both SDKs in one app) are not cost launches.
-const launches = readLaunches(out)
-  .filter((l) => l.provider !== 'both' && l.provider !== 'both-sentry')
-  .map((l) => ({ ...l, ...times.get(l.name) }));
+// The responsiveness that the app measured (VITALS=on, soak.sh).
+const vitals = new Map(readNdjson(path.join(out, 'vitals.ndjson')).map((v) => [v.name, v]));
+// The providers with both SDKs in one app, each with the provider that it
+// adds Oodle to.
+const WITHOUT_OODLE = { both: 'reference', 'both-sentry': 'sentry' };
+const launches = readLaunches(out).map((l) => ({ ...l, ...times.get(l.name), vitals: vitals.get(l.name) }));
 const requests = readRequests(out);
 
 const mean = (values) => {
@@ -73,6 +75,12 @@ const DEVICE = {
   dart_start_ms: (l) => l.dart_ms,
   first_frame_ms: (l) => l.start_ms,
   janky: (l) => l.frames?.janky,
+  ui_fps: (l) => l.vitals?.ui_fps,
+  slow_frames: (l) => l.vitals?.slow_frames,
+  frozen_frames: (l) => l.vitals?.frozen_frames,
+  navigation_ms: (l) => median(numbers(l.vitals?.navigation_ms ?? [])),
+  request_ms: (l) => median(numbers(l.vitals?.request_ms ?? [])),
+  tap_ms: (l) => median(numbers(l.vitals?.tap_ms ?? [])),
 };
 const NETWORK = ['requests', 'events_kb', 'replay_kb', 'span_requests', 'spans_kb'];
 
@@ -96,7 +104,7 @@ function roundsOf(provider, replay, group) {
     // The uploads of this round: during its launches and its last start.
     const prefix = `${provider}-${replay}-r${round}`;
     const mine = requests.filter(
-      (r) => r.sdk === provider && (r.scenario?.startsWith(`soak-${prefix}-`) || r.scenario === `flush-${prefix}`),
+      (r) => (provider in WITHOUT_OODLE || r.sdk === provider) && (r.scenario?.startsWith(`soak-${prefix}-`) || r.scenario === `flush-${prefix}`),
     );
     const n = ls.length;
     const spans = mine.filter((r) => r.kind === 'traces');
@@ -186,7 +194,26 @@ function framesResetSummary() {
 }
 const framesReset = platform === 'android' ? framesResetSummary() : null;
 
-const ORDER = ['none', 'oodle', 'reference', 'sentry'];
+// What Oodle adds to an app that already runs a reference SDK: the
+// difference between the two in each round.
+const added = [];
+for (const g of groups.values()) {
+  const alone = groups.get(`${WITHOUT_OODLE[g.provider]}|${g.replay}`);
+  if (!alone) continue;
+  const row = { provider: g.provider, replay: g.replay };
+  for (const field of [...Object.keys(DEVICE), ...NETWORK]) {
+    const deltas = present(
+      [...g.rounds.entries()].map(([round, r]) => {
+        const b = alone.rounds.get(round)?.[field];
+        return r[field] === null || b === null || b === undefined ? null : r[field] - b;
+      }),
+    );
+    row[field] = deltas.length ? { median: median(deltas), min: Math.min(...deltas), max: Math.max(...deltas) } : null;
+  }
+  added.push(row);
+}
+
+const ORDER = ['none', 'oodle', 'reference', 'both', 'sentry', 'both-sentry'];
 rows.sort((a, b) => a.replay.localeCompare(b.replay) || ORDER.indexOf(a.provider) - ORDER.indexOf(b.provider));
 
 const num = (v, digits = 0) => (v === null || v === undefined ? '–' : Number(v).toFixed(digits));
@@ -205,9 +232,9 @@ const withDelta = (row, field, digits = 0) => {
 };
 const sdkName = (r) => (r.provider === 'none' ? 'none (baseline)' : r.provider);
 // The reference SDKs that the run measured, for the title.
-const refs = [...new Set(launches.map((l) => l.provider))].filter((p) => p !== 'none' && p !== 'oodle');
+const refs = [...new Set(launches.map((l) => l.provider))].filter((p) => p !== 'none' && p !== 'oodle').map((p) => WITHOUT_OODLE[p] ?? p);
 const refTitle =
-  refs.length === 1 && refs[0] === 'sentry' ? 'the second reference SDK' : refs.includes('sentry') ? 'the reference SDKs' : 'the reference SDK';
+  new Set(refs).size === 1 && refs[0] === 'sentry' ? 'the second reference SDK' : refs.includes('sentry') ? 'the reference SDKs' : 'the reference SDK';
 const settings = [...new Set(launches.map((l) => l.settings ?? 'ci'))].join(', ');
 // launches.ndjson is in the order of the runs, so it gives the order of
 // the SDKs in each round (cost.sh turns it each round).
@@ -227,6 +254,48 @@ for (const r of rows) {
   lines.push(
     `| ${r.replay} | ${sdkName(r)} | ${r.launches} | ${withDelta(r, 'cpu_ms')} | ${withDelta(r, 'main_ms')} | ${withDelta(r, 'ui_thread_ms')} | ${withDelta(r, 'mem_kb')} | ${withDelta(r, 'dart_to_ready_ms')} | ${withDelta(r, 'first_frame_ms')} | ${withDelta(r, 'janky', 1)} |`,
   );
+}
+if (vitals.size) {
+  lines.push(
+    '',
+    '| Replay | SDK | UI frames per s | Slow frames | Frozen frames | Screen change ms | App request ms | Tap to frame ms |',
+    '|---|---|---|---|---|---|---|---|',
+  );
+  for (const r of rows) {
+    lines.push(
+      `| ${r.replay} | ${sdkName(r)} | ${withDelta(r, 'ui_fps', 1)} | ${withDelta(r, 'slow_frames', 1)} | ${withDelta(r, 'frozen_frames', 1)} | ${withDelta(r, 'navigation_ms')} | ${withDelta(r, 'request_ms')} | ${withDelta(r, 'tap_ms')} |`,
+    );
+  }
+}
+if (added.length) {
+  const COLUMNS = [
+    ['CPU ms', 'cpu_ms', 0],
+    ['Memory KB', 'mem_kb', 0],
+    ['Dart to ready ms', 'dart_to_ready_ms', 0],
+    ...(vitals.size
+      ? [
+          ['Slow frames', 'slow_frames', 1],
+          ['Screen change ms', 'navigation_ms', 0],
+          ['Tap to frame ms', 'tap_ms', 0],
+        ]
+      : []),
+    ['Requests', 'requests', 1],
+    ['Events KB', 'events_kb', 1],
+    ['Replay KB', 'replay_kb', 1],
+  ];
+  const cell = (d, digits) => (d ? `${signed(d.median, digits)} (${signed(d.min, digits)}…${signed(d.max, digits)})` : '–');
+  lines.push(
+    '',
+    'What Oodle adds to an app that already has the reference SDK (the median difference over the rounds; in brackets the lowest…highest round):',
+    '',
+    `| Replay | Compared | ${COLUMNS.map(([title]) => title).join(' | ')} |`,
+    `|---|---|${COLUMNS.map(() => '---|').join('')}`,
+  );
+  for (const a of added) {
+    lines.push(
+      `| ${a.replay} | ${a.provider} − ${WITHOUT_OODLE[a.provider]} | ${COLUMNS.map(([, field, digits]) => cell(a[field], digits)).join(' | ')} |`,
+    );
+  }
 }
 lines.push(
   '',
@@ -279,7 +348,7 @@ lines.push(
     : 'The CI emulator renders in software: janky frames and first frame are rough. Measure them on a real device before quoting them.',
 );
 if (!rows.length) lines.push('', 'No launches found.');
-fs.writeFileSync(path.join(out, 'cost.json'), JSON.stringify({ platform, settings, rows, frames_reset: framesReset }, null, 2));
+fs.writeFileSync(path.join(out, 'cost.json'), JSON.stringify({ platform, settings, rows, added, frames_reset: framesReset }, null, 2));
 writeReport(out, 'cost.md', lines.join('\n') + '\n');
 console.log(lines.join('\n'));
 if (!rows.length) process.exit(1);
