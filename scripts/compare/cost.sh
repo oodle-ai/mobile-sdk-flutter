@@ -19,7 +19,9 @@
 # Usage: cost.sh android|ios <collector dir>
 # Environment: REPLAY (on|off, default on), ROUNDS (default 6: a multiple
 #   of the number of providers, so each runs in each place of a round as
-#   often), LAUNCHES per provider and round (default 10, as soak.sh), STEPS
+#   often), MINUTES (default 0: run ROUNDS rounds. More than 0: ignore
+#   ROUNDS, and run until each provider has had at least this many minutes
+#   of launches, then complete the turn of the order), LAUNCHES per provider and round (default 10, as soak.sh), STEPS
 #   (default 12), PROVIDERS (default "none oodle reference"; "none oodle
 #   sentry" measures the second reference SDK; scripts/compare/run.sh sets
 #   it from REFERENCE; "none sentry both-sentry" measures what Oodle adds
@@ -32,15 +34,27 @@ set -euo pipefail
 PLATFORM="${1:?android|ios}"
 OUT="${2:?collector dir}"
 ROUNDS="${ROUNDS:-6}"
+MINUTES="${MINUTES:-0}"
 PROVIDERS="${PROVIDERS:-none oodle reference}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 export SDK_SETTINGS="${SDK_SETTINGS:-shipped}"
 
 read -r -a providers <<< "$PROVIDERS"
-if [ $((ROUNDS % ${#providers[@]})) -ne 0 ]; then
+if [ "$MINUTES" -eq 0 ] && [ $((ROUNDS % ${#providers[@]})) -ne 0 ]; then
   echo "ROUNDS ($ROUNDS) is not a multiple of the ${#providers[@]} providers: some run first more often" >&2
 fi
-for round in $(seq 1 "$ROUNDS"); do
+# True when the rounds that ran are sufficient.
+done_after() {
+  if [ "$MINUTES" -eq 0 ]; then
+    [ "$1" -ge "$ROUNDS" ]
+  else
+    [ $(($1 % ${#providers[@]})) -eq 0 ] && [ "$SECONDS" -ge $((MINUTES * 60 * ${#providers[@]})) ]
+  fi
+}
+SECONDS=0
+round=0
+until done_after "$round"; do
+  round=$((round + 1))
   for k in $(seq 0 $((${#providers[@]} - 1))); do
     provider=${providers[$(((round - 1 + k) % ${#providers[@]}))]}
     # The same seed for each provider in a round, a new one each round.

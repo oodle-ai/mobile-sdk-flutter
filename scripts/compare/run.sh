@@ -18,7 +18,8 @@
 #   (on|off, default on), PARITY_LAUNCHES (default 20),
 #   SKIP_PARITY=1 or SKIP_COST=1 to run one part, SIMULATOR (iOS), and
 #   the variables of soak.sh and cost.sh. COST_STEPS, COST_STEP_MS,
-#   COST_ROWS and COST_VITALS set the load and the measures of the cost part only.
+#   COST_ROWS and COST_VITALS set the load and the measures of the cost part
+#   only, and COST_MINUTES its duration (MINUTES of cost.sh).
 set -euo pipefail
 PLATFORM="${1:?android|ios}"
 APP="${2:?apk or .app}"
@@ -88,7 +89,7 @@ if [ "${SKIP_COST:-0}" != 1 ]; then
   # ORDER matters only to a provider with both SDKs: each starts first in
   # half of its launches.
   STEPS="${COST_STEPS:-12}" STEP_MS="${COST_STEP_MS:-800}" ROWS="${COST_ROWS:-0}" \
-    VITALS="${COST_VITALS:-off}" ORDER=alternate \
+    VITALS="${COST_VITALS:-off}" MINUTES="${COST_MINUTES:-0}" ORDER=alternate \
     bash "$HERE/cost.sh" "$PLATFORM" "$OUT/cost"
   stop_collector
 fi

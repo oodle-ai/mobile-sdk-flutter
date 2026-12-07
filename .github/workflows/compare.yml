@@ -32,6 +32,11 @@ on:
       cost_rounds:
         description: Rounds of no SDK, Oodle and the reference SDK, for cost (a multiple of 3, so each SDK runs first as often)
         default: '6'
+      cost_minutes:
+        description: 'Minimum minutes of launches for each SDK, for cost (0: use cost_rounds)'
+        type: choice
+        options: ['0', '15', '30']
+        default: '0'
       cost_launches:
         description: Launches for each SDK in a round
         default: '5'
@@ -59,13 +64,14 @@ permissions:
 # One run for each branch, reference SDK and load: a run must not cancel
 # a run with the other SDK or another load. The daily run has no input.
 concurrency:
-  group: compare-${{ github.ref }}-${{ inputs.reference || 'daily' }}-${{ inputs.providers }}-${{ inputs.steps }}-${{ inputs.step_ms }}-${{ inputs.rows }}
+  group: compare-${{ github.ref }}-${{ inputs.reference || 'daily' }}-${{ inputs.providers }}-${{ inputs.steps }}-${{ inputs.step_ms }}-${{ inputs.rows }}-${{ inputs.cost_minutes }}
   cancel-in-progress: true
 
 env:
   PARITY_LAUNCHES: ${{ inputs.parity_launches || '20' }}
   ROUNDS: ${{ inputs.cost_rounds || '6' }}
   LAUNCHES: ${{ inputs.cost_launches || '5' }}
+  COST_MINUTES: ${{ inputs.cost_minutes || '0' }}
   # Empty: run.sh chooses them from REFERENCE.
   PROVIDERS: ${{ inputs.providers }}
   COST_STEPS: ${{ inputs.steps || '12' }}
@@ -76,7 +82,7 @@ env:
 jobs:
   android:
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
@@ -134,7 +140,7 @@ jobs:
 
   ios:
     runs-on: macos-15
-    timeout-minutes: 150
+    timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:

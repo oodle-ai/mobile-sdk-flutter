@@ -572,8 +572,12 @@ gh workflow run compare.yml -f reference=sentry \
   -f providers="none sentry both-sentry" -f rows=200 -f vitals=on
 ```
 
+The cost part runs 6 rounds. For a run of a fixed duration, add
+`-f cost_minutes=15` (or `30`): each SDK setup then gets at least that
+many minutes of launches.
+
 For a local run, set `PROVIDERS`, `COST_STEPS`, `COST_STEP_MS`,
-`COST_ROWS` and `COST_VITALS` for `run.sh`. `scripts/compare/report.mjs`
+`COST_ROWS`, `COST_VITALS` and `COST_MINUTES` for `run.sh`. `scripts/compare/report.mjs`
 makes one chart for each measure from the `cost.json` files of runs with
 different loads.
 
