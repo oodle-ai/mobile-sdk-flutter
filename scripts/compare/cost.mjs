@@ -23,16 +23,18 @@
 // Writes <out>/cost.json and <out>/cost.md (and the GitHub step summary).
 import fs from 'node:fs';
 import path from 'node:path';
-import { opt, outDir } from '../ci/collector-lib.mjs';
+import { opt, outDir, readNdjson } from '../ci/collector-lib.mjs';
 import { groupBy, median, percentile, readLaunchTimes, readLaunches, readRequests, writeReport } from './lib.mjs';
 
 const out = outDir();
 const platform = opt('platform', 'android');
 const times = readLaunchTimes(out);
-// The parity launches (both SDKs in one app) are not cost launches.
-const launches = readLaunches(out)
-  .filter((l) => l.provider !== 'both' && l.provider !== 'both-sentry')
-  .map((l) => ({ ...l, ...times.get(l.name) }));
+// The responsiveness that the app measured (VITALS=on, soak.sh).
+const vitals = new Map(readNdjson(path.join(out, 'vitals.ndjson')).map((v) => [v.name, v]));
+// The providers with both SDKs in one app, each with the provider that it
+// adds Oodle to.
+const WITHOUT_OODLE = { both: 'reference', 'both-sentry': 'sentry' };
+const launches = readLaunches(out).map((l) => ({ ...l, ...times.get(l.name), vitals: vitals.get(l.name) }));
 const requests = readRequests(out);
 
 const mean = (values) => {
@@ -73,6 +75,12 @@ const DEVICE = {
   dart_start_ms: (l) => l.dart_ms,
   first_frame_ms: (l) => l.start_ms,
   janky: (l) => l.frames?.janky,
+  ui_fps: (l) => l.vitals?.ui_fps,
+  slow_frames: (l) => l.vitals?.slow_frames,
+  frozen_frames: (l) => l.vitals?.frozen_frames,
+  navigation_ms: (l) => median(numbers(l.vitals?.navigation_ms ?? [])),
+  request_ms: (l) => median(numbers(l.vitals?.request_ms ?? [])),
+  tap_ms: (l) => median(numbers(l.vitals?.tap_ms ?? [])),
 };
 const NETWORK = ['requests', 'events_kb', 'replay_kb', 'span_requests', 'spans_kb'];
 
@@ -96,7 +104,7 @@ function roundsOf(provider, replay, group) {
     // The uploads of this round: during its launches and its last start.
     const prefix = `${provider}-${replay}-r${round}`;
     const mine = requests.filter(
-      (r) => r.sdk === provider && (r.scenario?.startsWith(`soak-${prefix}-`) || r.scenario === `flush-${prefix}`),
+      (r) => (provider in WITHOUT_OODLE || r.sdk === provider) && (r.scenario?.startsWith(`soak-${prefix}-`) || r.scenario === `flush-${prefix}`),
     );
     const n = ls.length;
     const spans = mine.filter((r) => r.kind === 'traces');
@@ -105,8 +113,12 @@ function roundsOf(provider, replay, group) {
     const values = Object.fromEntries(
       Object.entries(DEVICE).map(([k, get]) => [k, MEDIAN_OF_LAUNCHES.has(k) ? median(numbers(ls.map(get))) : mean(ls.map(get))]),
     );
+    // The SDKs of this provider that sent no replay in the round. Both
+    // SDKs of a combined provider record, so each one is checked.
+    const sdks = provider === 'none' ? [] : provider in WITHOUT_OODLE ? ['oodle', WITHOUT_OODLE[provider]] : [provider];
     rounds.set(round, {
       ...values,
+      no_replay: sdks.filter((sdk) => !mine.some((r) => r.sdk === sdk && wireBytes(r).replay > 0)),
       requests: (mine.length - spans.length) / n,
       events_kb: kb('events'),
       replay_kb: kb('replay'),
@@ -149,9 +161,12 @@ for (const g of groups.values()) {
   const lags = [...g.rounds.values()].flatMap((r) => r.lags);
   // Launches without a measure (the app was not found, or a tool gave
   // nothing). The means leave them out, so the report names them.
-  row.missing = Object.fromEntries(
-    ['cpu_ms', 'mem_kb'].map((f) => [f, launches.filter((l) => l.provider === g.provider && l.replay === g.replay && typeof DEVICE[f](l) !== 'number').length]),
-  );
+  const own = launches.filter((l) => l.provider === g.provider && l.replay === g.replay);
+  row.missing = Object.fromEntries(['cpu_ms', 'mem_kb'].map((f) => [f, own.filter((l) => typeof DEVICE[f](l) !== 'number').length]));
+  // A walk that did not end before its launch did sends no vitals.
+  row.missing.vitals = own.filter((l) => l.vitals_on && !l.vitals).length;
+  row.no_replay = {};
+  for (const sdk of [...g.rounds.values()].flatMap((r) => r.no_replay)) row.no_replay[sdk] = (row.no_replay[sdk] ?? 0) + 1;
   row.lag_p50_ms = percentile(lags, 50);
   row.lag_p95_ms = percentile(lags, 95);
   rows.push(row);
@@ -186,7 +201,26 @@ function framesResetSummary() {
 }
 const framesReset = platform === 'android' ? framesResetSummary() : null;
 
-const ORDER = ['none', 'oodle', 'reference', 'sentry'];
+// What Oodle adds to an app that already runs a reference SDK: the
+// difference between the two in each round.
+const added = [];
+for (const g of groups.values()) {
+  const alone = groups.get(`${WITHOUT_OODLE[g.provider]}|${g.replay}`);
+  if (!alone) continue;
+  const row = { provider: g.provider, replay: g.replay };
+  for (const field of [...Object.keys(DEVICE), ...NETWORK]) {
+    const deltas = present(
+      [...g.rounds.entries()].map(([round, r]) => {
+        const b = alone.rounds.get(round)?.[field];
+        return r[field] === null || b === null || b === undefined ? null : r[field] - b;
+      }),
+    );
+    row[field] = deltas.length ? { median: median(deltas), min: Math.min(...deltas), max: Math.max(...deltas) } : null;
+  }
+  added.push(row);
+}
+
+const ORDER = ['none', 'oodle', 'reference', 'both', 'sentry', 'both-sentry'];
 rows.sort((a, b) => a.replay.localeCompare(b.replay) || ORDER.indexOf(a.provider) - ORDER.indexOf(b.provider));
 
 const num = (v, digits = 0) => (v === null || v === undefined ? '–' : Number(v).toFixed(digits));
@@ -205,9 +239,9 @@ const withDelta = (row, field, digits = 0) => {
 };
 const sdkName = (r) => (r.provider === 'none' ? 'none (baseline)' : r.provider);
 // The reference SDKs that the run measured, for the title.
-const refs = [...new Set(launches.map((l) => l.provider))].filter((p) => p !== 'none' && p !== 'oodle');
+const refs = [...new Set(launches.map((l) => l.provider))].filter((p) => p !== 'none' && p !== 'oodle').map((p) => WITHOUT_OODLE[p] ?? p);
 const refTitle =
-  refs.length === 1 && refs[0] === 'sentry' ? 'the second reference SDK' : refs.includes('sentry') ? 'the reference SDKs' : 'the reference SDK';
+  new Set(refs).size === 1 && refs[0] === 'sentry' ? 'the second reference SDK' : refs.includes('sentry') ? 'the reference SDKs' : 'the reference SDK';
 const settings = [...new Set(launches.map((l) => l.settings ?? 'ci'))].join(', ');
 // launches.ndjson is in the order of the runs, so it gives the order of
 // the SDKs in each round (cost.sh turns it each round).
@@ -220,13 +254,68 @@ const lines = [
   '',
   `Per launch: the median over rounds of the mean over the launches of a round (for the start times, of the median: one slow or fast start does not move it). In brackets: the difference from the launches with no SDK (the median over rounds; then the lowest…highest round). For no SDK, in brackets: its lowest…highest round, the noise of the device. SDK settings: ${settings || '–'}. Order of the SDKs in each round: ${roundOrder || '–'}.`,
   '',
+];
+// For a run with both SDKs in one app: each measure without the reference
+// SDK, with it, and with it and Oodle, side by side.
+const SIDE_BY_SIDE = [
+  ['CPU ms', 'cpu_ms', 0],
+  ['Main thread ms', 'main_ms', 0],
+  ['UI thread ms', 'ui_thread_ms', 0],
+  ['Memory KB', 'mem_kb', 0],
+  ['Dart to ready ms', 'dart_to_ready_ms', 0],
+  ['First frame ms', 'first_frame_ms', 0],
+  ['Janky frames', 'janky', 1],
+  ['UI frames per s', 'ui_fps', 1],
+  ['Slow frames', 'slow_frames', 1],
+  ['Frozen frames', 'frozen_frames', 1],
+  ['Screen change ms', 'navigation_ms', 0],
+  ['App request ms', 'request_ms', 0],
+  ['Tap to frame ms', 'tap_ms', 0],
+  ['Requests', 'requests', 1],
+  ['Events KB', 'events_kb', 1],
+  ['Replay KB', 'replay_kb', 1],
+  ['Span requests', 'span_requests', 1],
+  ['Spans KB', 'spans_kb', 1],
+];
+for (const both of rows.filter((r) => r.provider in WITHOUT_OODLE)) {
+  const name = WITHOUT_OODLE[both.provider];
+  const find = (provider) => rows.find((r) => r.provider === provider && r.replay === both.replay);
+  const columns = [find('none'), find(name), both];
+  lines.push(
+    '',
+    `### Replay ${both.replay}`,
+    '',
+    `| Per launch | Without ${name} | With ${name} | With ${name} + Oodle |`,
+    '|---|---|---|---|',
+  );
+  for (const [title, field, digits] of SIDE_BY_SIDE) {
+    if (columns.every((r) => num(r?.[field], digits) === '–')) continue;
+    // With no SDK there are no uploads.
+    const value = (r) => (r?.provider === 'none' && NETWORK.includes(field) ? num(0, digits) : num(r?.[field], digits));
+    lines.push(`| ${title} | ${columns.map(value).join(' | ')} |`);
+  }
+}
+lines.push(
+  '',
   '| Replay | SDK | Launches | CPU ms | Main thread ms | UI thread ms | Memory KB | Dart to ready ms | First frame ms | Janky frames |',
   '|---|---|---|---|---|---|---|---|---|---|',
-];
+);
 for (const r of rows) {
   lines.push(
     `| ${r.replay} | ${sdkName(r)} | ${r.launches} | ${withDelta(r, 'cpu_ms')} | ${withDelta(r, 'main_ms')} | ${withDelta(r, 'ui_thread_ms')} | ${withDelta(r, 'mem_kb')} | ${withDelta(r, 'dart_to_ready_ms')} | ${withDelta(r, 'first_frame_ms')} | ${withDelta(r, 'janky', 1)} |`,
   );
+}
+if (vitals.size) {
+  lines.push(
+    '',
+    '| Replay | SDK | UI frames per s | Slow frames | Frozen frames | Screen change ms | App request ms | Tap to frame ms |',
+    '|---|---|---|---|---|---|---|---|',
+  );
+  for (const r of rows) {
+    lines.push(
+      `| ${r.replay} | ${sdkName(r)} | ${withDelta(r, 'ui_fps', 1)} | ${withDelta(r, 'slow_frames', 1)} | ${withDelta(r, 'frozen_frames', 1)} | ${withDelta(r, 'navigation_ms')} | ${withDelta(r, 'request_ms')} | ${withDelta(r, 'tap_ms')} |`,
+    );
+  }
 }
 lines.push(
   '',
@@ -264,11 +353,11 @@ if (framesReset) {
 }
 // An SDK that sent no replay in launches with replay on did no replay
 // work, so its numbers there are not comparable with the other SDK's.
-for (const r of rows) {
-  if (r.provider !== 'none' && r.replay === 'on' && !r.replay_kb) {
+for (const r of rows.filter((x) => x.replay === 'on')) {
+  for (const [sdk, n] of Object.entries(r.no_replay)) {
     lines.push(
       '',
-      `**${r.provider} sent no replay with replay on**, so its CPU, memory and bytes in that row leave out replay work: they are lower than in an app where its replay records.`,
+      `**${sdk} sent no replay with replay on** (${r.provider}, ${n} of ${r.rounds} rounds), so the CPU, memory and bytes in that row leave out replay work: they are lower than in an app where its replay records.`,
     );
   }
 }
@@ -279,7 +368,7 @@ lines.push(
     : 'The CI emulator renders in software: janky frames and first frame are rough. Measure them on a real device before quoting them.',
 );
 if (!rows.length) lines.push('', 'No launches found.');
-fs.writeFileSync(path.join(out, 'cost.json'), JSON.stringify({ platform, settings, rows, frames_reset: framesReset }, null, 2));
+fs.writeFileSync(path.join(out, 'cost.json'), JSON.stringify({ platform, settings, rows, added, frames_reset: framesReset }, null, 2));
 writeReport(out, 'cost.md', lines.join('\n') + '\n');
 console.log(lines.join('\n'));
 if (!rows.length) process.exit(1);

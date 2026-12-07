@@ -50,6 +50,8 @@
 //                           sends POST /fixture/tap-window?name=<scenario>,
 //                           or after TAP_WINDOW_MS. Only this repository's
 //                           copy has it (example/lib/soak.dart).
+//   POST /fixture/vitals    the responsiveness that the app measured in a
+//                           soak walk, one line in <out>/vitals.ndjson
 // It writes the time of each of these calls to <out>/fixture.ndjson
 // (kind set, read, ready or tap-window). The host clock gives the start time of a
 // launch on both platforms: from the scenario set to the app's read
@@ -170,6 +172,11 @@ async function handleFixture(req, res) {
   }
   if (url.pathname === '/fixture/ready') {
     appendLines(fixtureFile, [{ received_ms: now, kind: 'ready', scenario: url.searchParams.get('name') ?? '' }]);
+    res.writeHead(204).end();
+    return;
+  }
+  if (url.pathname === '/fixture/vitals') {
+    appendLines(path.join(out, 'vitals.ndjson'), [JSON.parse((await readBody(req)).toString('utf8'))]);
     res.writeHead(204).end();
     return;
   }
@@ -406,7 +413,7 @@ function garble(req, res) {
 }
 
 const server = http.createServer((req, res) => {
-  const route = req.url.startsWith('/fixture/scenario') || req.url.startsWith('/fixture/ready') || req.url.startsWith('/fixture/tap-window')
+  const route = req.url.startsWith('/fixture/scenario') || req.url.startsWith('/fixture/ready') || req.url.startsWith('/fixture/tap-window') || req.url.startsWith('/fixture/vitals')
     ? handleFixture
     : req.method !== 'POST'
       ? null

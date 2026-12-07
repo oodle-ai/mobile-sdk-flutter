@@ -19,6 +19,9 @@ class Scenario {
     this.replay = true,
     this.seed = 1,
     this.steps = 12,
+    this.stepMs = 800,
+    this.rows = 0,
+    this.vitals = false,
     this.debug = false,
     this.settings = SdkSettings.ci,
     this.client = AppClient.http,
@@ -43,6 +46,15 @@ class Scenario {
   /// The seed and the number of steps of a soak walk (lib/soak.dart).
   final int seed;
   final int steps;
+
+  /// The mean wait before each step of a soak walk, in ms: its load.
+  final int stepMs;
+
+  /// Extra list rows on each screen, to make it heavy (screens/rows.dart).
+  final int rows;
+
+  /// True measures the app's responsiveness in a soak walk (vitals.dart).
+  final bool vitals;
 
   /// True starts the reference SDKs with their debug logs, to find why
   /// they send nothing.
@@ -97,6 +109,9 @@ Future<Scenario> fetchScenario() async {
       replay: body['replay'] != false,
       seed: _int(body['seed'], noScenario.seed),
       steps: _int(body['steps'], noScenario.steps),
+      stepMs: _int(body['stepMs'], noScenario.stepMs),
+      rows: _int(body['rows'], noScenario.rows),
+      vitals: body['vitals'] == true,
       debug: body['debug'] == true,
       settings: body['settings'] == 'shipped'
           ? SdkSettings.shipped
@@ -139,6 +154,8 @@ void Function() runScenario(Scenario scenario, GoTo go) {
       scenario.steps,
       go,
       tapWindow: scenario.tapWindow,
+      stepMs: scenario.stepMs,
+      vitals: scenario.vitals,
     );
   }
   var stopped = false;

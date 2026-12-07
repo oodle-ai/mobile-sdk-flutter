@@ -17,7 +17,10 @@
 # Environment: REFERENCE (reference|sentry, default reference), REPLAY
 #   (on|off, default on), PARITY_LAUNCHES (default 20),
 #   SKIP_PARITY=1 or SKIP_COST=1 to run one part, SIMULATOR (iOS), and
-#   the variables of soak.sh and cost.sh.
+#   the variables of soak.sh and cost.sh. COST_STEPS, COST_STEP_MS,
+#   COST_ROWS and COST_VITALS set the load and the measures of the cost part
+#   only, and COST_MINUTES its duration (MINUTES of cost.sh). Without one of
+#   these, the cost part uses the variable without the COST_ prefix.
 set -euo pipefail
 PLATFORM="${1:?android|ios}"
 APP="${2:?apk or .app}"
@@ -34,6 +37,16 @@ PARITY_LAUNCHES="${PARITY_LAUNCHES:-20}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 export REPLAY
+. "$HERE/check-settings.sh"
+COST_STEPS="${COST_STEPS:-${STEPS:-12}}"
+COST_STEP_MS="${COST_STEP_MS:-${STEP_MS:-800}}"
+COST_ROWS="${COST_ROWS:-${ROWS:-0}}"
+COST_VITALS="${COST_VITALS:-${VITALS:-off}}"
+COST_MINUTES="${COST_MINUTES:-${MINUTES:-0}}"
+# Before the parity part, which takes many minutes.
+read -r -a providers <<< "$PROVIDERS"
+check_providers "${providers[@]}"
+check_load "$COST_STEPS" "$COST_STEP_MS" "$COST_ROWS"
 . "$HERE/../ci/device.sh"
 
 if [ "$PLATFORM" = android ]; then
@@ -84,7 +97,11 @@ if [ "${SKIP_PARITY:-0}" != 1 ]; then
 fi
 if [ "${SKIP_COST:-0}" != 1 ]; then
   start_collector "$OUT/cost"
-  bash "$HERE/cost.sh" "$PLATFORM" "$OUT/cost"
+  # ORDER matters only to a provider with both SDKs: each starts first in
+  # half of its launches.
+  STEPS="$COST_STEPS" STEP_MS="$COST_STEP_MS" ROWS="$COST_ROWS" \
+    VITALS="$COST_VITALS" MINUTES="$COST_MINUTES" ORDER="${ORDER:-alternate}" \
+    bash "$HERE/cost.sh" "$PLATFORM" "$OUT/cost"
   stop_collector
 fi
 exit "$status"

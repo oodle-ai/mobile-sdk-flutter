@@ -26,6 +26,10 @@
 #   LAUNCHES  number of launches (default 10)
 #   SEED      seed of the first launch; launch n uses SEED+n (default 1)
 #   STEPS     steps of each walk (default 12)
+#   STEP_MS   mean wait before each step, in ms (default 800). More and
+#             faster steps give a heavier load, slower ones a lighter one.
+#   ROWS      extra list rows on each screen (default 0)
+#   VITALS    on|off: the app measures its responsiveness (default off)
 #   ROUND     a label for this run, in the scenario names (default 1)
 #   ORDER     oodle-first|reference-first|alternate: which SDK starts first
 #             with PROVIDER=both or both-sentry (default oodle-first).
@@ -63,6 +67,9 @@ REPLAY="${REPLAY:-on}"
 LAUNCHES="${LAUNCHES:-10}"
 SEED="${SEED:-1}"
 STEPS="${STEPS:-12}"
+STEP_MS="${STEP_MS:-800}"
+ROWS="${ROWS:-0}"
+VITALS_JSON=$([ "${VITALS:-off}" = on ] && echo true || echo false)
 ROUND="${ROUND:-1}"
 ORDER="${ORDER:-oodle-first}"
 FETCH="${FETCH:-http}"
@@ -74,16 +81,16 @@ COLLECTOR=http://localhost:4318
 HERE="$(cd "$(dirname "$0")" && pwd)"
 . "$HERE/../ci/device.sh"
 
-# A walk waits from 0.4 to 1.2 s before each step, after 3 s for the first
+# A walk waits from 0.5 to 1.5 times STEP_MS before each step, after 3 s for the first
 # view, and sends its last action 1 s after the last step. The rest is
 # time to start.
-LAUNCH_SECONDS=$((8 + (STEPS * 12 + 9) / 10))
+LAUNCH_SECONDS=$((8 + (STEPS * STEP_MS * 3 / 2 + 999) / 1000))
 # With taps, the walk stops at its middle step (TAP_STEP, as in
 # example/lib/soak.dart) until CI made them. After the taps, the launch
 # runs for the steps from TAP_STEP to the end, the last action, the forced
 # block and a margin.
 TAP_STEP=$(((STEPS + 1) / 2))
-AFTER_TAPS_SECONDS=$((4 + ((STEPS - TAP_STEP + 1) * 12 + 9) / 10))
+AFTER_TAPS_SECONDS=$((4 + ((STEPS - TAP_STEP + 1) * STEP_MS * 3 / 2 + 999) / 1000))
 # How long CI waits for the walk to stop for the taps.
 TAP_WINDOW_WAIT=$((LAUNCH_SECONDS + 20))
 PREFIX="$PROVIDER-$REPLAY-r$ROUND"
@@ -97,8 +104,8 @@ TAPS_JSON=$([ "$TAPS" = on ] && echo true || echo false)
 # set_scenario <name> <seed> [order] [fetch]
 set_scenario() {
   curl -fsS -X POST "$COLLECTOR/fixture/scenario" -d "$(printf \
-    '{"name":"%s","provider":"%s","replay":%s,"seed":%d,"steps":%d,"debug":%s,"settings":"%s","order":"%s","fetch":"%s","taps":%s}' \
-    "$1" "$PROVIDER" "$REPLAY_JSON" "$2" "$STEPS" "$DEBUG_JSON" "$SDK_SETTINGS" "${3:-oodle-first}" "${4:-http}" "$TAPS_JSON")" > /dev/null
+    '{"name":"%s","provider":"%s","replay":%s,"seed":%d,"steps":%d,"debug":%s,"settings":"%s","order":"%s","fetch":"%s","taps":%s,"stepMs":%d,"rows":%d,"vitals":%s}' \
+    "$1" "$PROVIDER" "$REPLAY_JSON" "$2" "$STEPS" "$DEBUG_JSON" "$SDK_SETTINGS" "${3:-oodle-first}" "${4:-http}" "$TAPS_JSON" "$STEP_MS" "$ROWS" "$VITALS_JSON")" > /dev/null
 }
 
 # The walk of launch <name> stopped for the taps (tool/mock-collector.mjs
@@ -240,9 +247,9 @@ for i in $(seq 1 "$LAUNCHES"); do
   frames=$(frames_json || true)
   if [ "$ended" = true ]; then cpu= threads= mem=; fi
   if [ "$end" = kill ]; then kill_app; fi
-  printf '{"platform":"%s","provider":"%s","replay":"%s","settings":"%s","order":"%s","fetch":"%s","taps":[%s],"taps_missed":[%s],"frames_reset_ms":[%s,%s],"round":"%s","launch":%d,"name":"%s","seed":%d,"end":"%s","start_ms":%s,"cpu_ms":%s,"threads":%s,"mem_kb":%s,"frames":%s,"app_ended":%s}\n' \
+  printf '{"platform":"%s","provider":"%s","replay":"%s","settings":"%s","order":"%s","fetch":"%s","taps":[%s],"taps_missed":[%s],"frames_reset_ms":[%s,%s],"round":"%s","launch":%d,"name":"%s","seed":%d,"end":"%s","start_ms":%s,"cpu_ms":%s,"threads":%s,"mem_kb":%s,"frames":%s,"app_ended":%s,"vitals_on":%s}\n' \
     "$PLATFORM" "$PROVIDER" "$REPLAY" "$SDK_SETTINGS" "$order" "$fetch" "${taps%,}" "${missed%,}" "$reset_from" "$reset_to" "$ROUND" "$i" "$name" $((SEED + i)) "$end" \
-    "${START_MS:-null}" "${cpu:-null}" "${threads:-null}" "${mem:-null}" "${frames:-null}" "$ended" >> "$LAUNCHES_FILE"
+    "${START_MS:-null}" "${cpu:-null}" "${threads:-null}" "${mem:-null}" "${frames:-null}" "$ended" "$VITALS_JSON" >> "$LAUNCHES_FILE"
   echo "$name: $order, fetch $fetch, taps [${taps%,}]${missed:+, not made [${missed%,}]}, end $end, start ${START_MS:--} ms, cpu ${cpu:--} ms ${threads:-}, mem ${mem:--} KB$([ "$ended" = true ] && echo ', the app ended before the measures')"
 done
 
