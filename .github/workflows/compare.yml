@@ -37,6 +37,11 @@ on:
         type: choice
         options: ['0', '15', '30']
         default: '0'
+      endurance_min:
+        description: 'Minutes of one long walk for each SDK, charted over time, in place of parity and cost (0: none)'
+        type: choice
+        options: ['0', '15', '30']
+        default: '0'
       cost_launches:
         description: Launches for each SDK in a round
         default: '5'
@@ -64,7 +69,7 @@ permissions:
 # One run for each branch and set of inputs: a run must not cancel a run
 # that measures something else. The daily run has no input.
 concurrency:
-  group: compare-${{ github.ref }}-${{ inputs.reference || 'daily' }}-${{ inputs.providers }}-${{ inputs.steps }}-${{ inputs.step_ms }}-${{ inputs.rows }}-${{ inputs.cost_minutes }}-${{ inputs.vitals }}-${{ inputs.cost_rounds }}-${{ inputs.cost_launches }}-${{ inputs.parity_launches }}
+  group: compare-${{ github.ref }}-${{ inputs.reference || 'daily' }}-${{ inputs.providers }}-${{ inputs.steps }}-${{ inputs.step_ms }}-${{ inputs.rows }}-${{ inputs.cost_minutes }}-${{ inputs.vitals }}-${{ inputs.cost_rounds }}-${{ inputs.cost_launches }}-${{ inputs.parity_launches }}-${{ inputs.endurance_min }}
   cancel-in-progress: true
 
 env:
@@ -72,6 +77,7 @@ env:
   ROUNDS: ${{ inputs.cost_rounds || '6' }}
   LAUNCHES: ${{ inputs.cost_launches || '5' }}
   COST_MINUTES: ${{ inputs.cost_minutes || '0' }}
+  ENDURANCE_MIN: ${{ inputs.endurance_min || '0' }}
   # Empty: run.sh chooses them from REFERENCE.
   PROVIDERS: ${{ inputs.providers }}
   COST_STEPS: ${{ inputs.steps || '12' }}
@@ -86,10 +92,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # On request: the chosen reference SDK, with and without replay.
+        # On request: the chosen reference SDK, with and without replay (a
+        # long walk: with replay only).
         # Each day: the first one with and without replay, and the second
         # one with replay. format() writes a brace as {{ or }}.
-        include: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('[{{"reference":"{0}","replay":"on"}},{{"reference":"{0}","replay":"off"}}]', inputs.reference) || '[{"reference":"reference","replay":"on"},{"reference":"reference","replay":"off"},{"reference":"sentry","replay":"on"}]') }}
+        include: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.endurance_min != '0' && format('[{{"reference":"{0}","replay":"on"}}]', inputs.reference) || github.event_name == 'workflow_dispatch' && format('[{{"reference":"{0}","replay":"on"}},{{"reference":"{0}","replay":"off"}}]', inputs.reference) || '[{"reference":"reference","replay":"on"},{"reference":"reference","replay":"off"},{"reference":"sentry","replay":"on"}]') }}
     env:
       REPLAY: ${{ matrix.replay }}
       REFERENCE: ${{ matrix.reference }}
@@ -144,10 +151,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # On request: the chosen reference SDK, with and without replay.
+        # On request: the chosen reference SDK, with and without replay (a
+        # long walk: with replay only).
         # Each day: the first one with and without replay, and the second
         # one with replay. format() writes a brace as {{ or }}.
-        include: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('[{{"reference":"{0}","replay":"on"}},{{"reference":"{0}","replay":"off"}}]', inputs.reference) || '[{"reference":"reference","replay":"on"},{"reference":"reference","replay":"off"},{"reference":"sentry","replay":"on"}]') }}
+        include: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.endurance_min != '0' && format('[{{"reference":"{0}","replay":"on"}}]', inputs.reference) || github.event_name == 'workflow_dispatch' && format('[{{"reference":"{0}","replay":"on"}},{{"reference":"{0}","replay":"off"}}]', inputs.reference) || '[{"reference":"reference","replay":"on"},{"reference":"reference","replay":"off"},{"reference":"sentry","replay":"on"}]') }}
     env:
       REPLAY: ${{ matrix.replay }}
       REFERENCE: ${{ matrix.reference }}

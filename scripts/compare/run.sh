@@ -21,6 +21,10 @@
 #   COST_ROWS and COST_VITALS set the load and the measures of the cost part
 #   only, and COST_MINUTES its duration (MINUTES of cost.sh). Without one of
 #   these, the cost part uses the variable without the COST_ prefix.
+#   ENDURANCE_MIN (default 0) more than 0: in place of the two parts, one
+#   long walk for each of PROVIDERS, read each SERIES_S seconds (default
+#   10), and series.mjs draws CPU and memory over time. It is one launch
+#   each: it shows trends, not small differences.
 set -euo pipefail
 PLATFORM="${1:?android|ios}"
 APP="${2:?apk or .app}"
@@ -47,6 +51,8 @@ COST_MINUTES="${COST_MINUTES:-${MINUTES:-0}}"
 read -r -a providers <<< "$PROVIDERS"
 check_providers "${providers[@]}"
 check_load "$COST_STEPS" "$COST_STEP_MS" "$COST_ROWS"
+ENDURANCE_MIN="${ENDURANCE_MIN:-0}"
+if [ "$ENDURANCE_MIN" -gt 0 ]; then SKIP_PARITY=1; fi
 . "$HERE/../ci/device.sh"
 
 if [ "$PLATFORM" = android ]; then
@@ -95,7 +101,18 @@ if [ "${SKIP_PARITY:-0}" != 1 ]; then
   stop_collector
   node "$HERE/parity.mjs" --out "$OUT/parity" --platform "$PLATFORM" --replay "$REPLAY" --reference "$REFERENCE" || status=1
 fi
-if [ "${SKIP_COST:-0}" != 1 ]; then
+if [ "$ENDURANCE_MIN" -gt 0 ]; then
+  start_collector "$OUT/endurance"
+  for provider in "${providers[@]}"; do
+    # Two times the steps that fit in the time, so the walk does not end.
+    PROVIDER="$provider" ROUND=endurance LAUNCHES=1 TAPS=off SDK_SETTINGS=shipped \
+      LAUNCH_SECONDS=$((ENDURANCE_MIN * 60)) SERIES_S="${SERIES_S:-10}" \
+      STEPS=$((ENDURANCE_MIN * 60000 * 2 / COST_STEP_MS)) STEP_MS="$COST_STEP_MS" ROWS="$COST_ROWS" \
+      bash "$HERE/soak.sh" "$PLATFORM" "$OUT/endurance"
+  done
+  stop_collector
+  node "$HERE/series.mjs" --out "$OUT/endurance/series.html" "$OUT/endurance/series.ndjson"
+elif [ "${SKIP_COST:-0}" != 1 ]; then
   start_collector "$OUT/cost"
   # ORDER matters only to a provider with both SDKs: each starts first in
   # half of its launches.

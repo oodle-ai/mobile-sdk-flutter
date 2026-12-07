@@ -576,6 +576,10 @@ The cost part runs 6 rounds. For a run of a fixed duration, add
 `-f cost_minutes=15` (or `30`): each SDK setup then gets at least that
 many minutes of launches.
 
+To see CPU and memory over time, add `-f endurance_min=30`: each SDK
+setup then gets one long walk of that duration, in place of the parity
+and cost parts.
+
 For a local run, set `PROVIDERS`, `COST_STEPS`, `COST_STEP_MS`,
 `COST_ROWS`, `COST_VITALS` and `COST_MINUTES` for `run.sh`. `scripts/compare/report.mjs`
 makes one chart for each measure from the `cost.json` files of runs with

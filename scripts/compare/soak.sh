@@ -53,6 +53,11 @@
 #   SDK_SETTINGS  ci|shipped: the upload and log settings of both SDKs
 #             (example/lib/config.dart, default ci)
 #   REFERENCE_DEBUG  1 starts the reference SDKs with their debug logs, in the device log
+#   LAUNCH_SECONDS  how long each launch stays in front (default: enough
+#             for the steps). With more STEPS than that, the walk goes on all
+#             the time. Use it with TAPS=off.
+#   SERIES_S  with TAPS=off, reads CPU and memory each SERIES_S seconds while
+#             the app is in front, into <collector dir>/series.ndjson
 #   LAUNCHES_FILE  where each launch adds its line (default
 #             <collector dir>/launches.ndjson)
 #   SAMPLE_DIR  iOS: samples the app with macOS `sample` during each walk
@@ -84,7 +89,8 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 # A walk waits from 0.5 to 1.5 times STEP_MS before each step, after 3 s for the first
 # view, and sends its last action 1 s after the last step. The rest is
 # time to start.
-LAUNCH_SECONDS=$((8 + (STEPS * STEP_MS * 3 / 2 + 999) / 1000))
+LAUNCH_SECONDS="${LAUNCH_SECONDS:-$((8 + (STEPS * STEP_MS * 3 / 2 + 999) / 1000))}"
+SERIES_S="${SERIES_S:-}"
 # With taps, the walk stops at its middle step (TAP_STEP, as in
 # example/lib/soak.dart) until CI made them. After the taps, the launch
 # runs for the steps from TAP_STEP to the end, the last action, the forced
@@ -116,6 +122,18 @@ close_tap_window() { curl -sS -X POST "$COLLECTOR/fixture/tap-window?name=$1" > 
 
 # The process <pid> of the app still runs.
 pid_alive() { [ -n "$1" ] && app_pid | tr ' ' '\n' | grep -x "$1" > /dev/null; }
+
+# One reading of the running app, <t> seconds after its start. The CPU
+# counters are totals since the process started: series.mjs takes the
+# differences.
+series_sample() {
+  local cpu threads mem
+  cpu=$(cpu_ms "$pid" || true)
+  threads=$(thread_cpu_json "$pid" || true)
+  mem=$(mem_kb "$pid" || true)
+  printf '{"platform":"%s","provider":"%s","replay":"%s","name":"%s","t_s":%d,"cpu_ms":%s,"threads":%s,"mem_kb":%s}\n' \
+    "$PLATFORM" "$PROVIDER" "$REPLAY" "$name" "$1" "${cpu:-null}" "${threads:-null}" "${mem:-null}" >> "$OUT/series.ndjson"
+}
 
 # The order of the SDKs in launch <n>.
 order_of() {
@@ -219,6 +237,14 @@ for i in $(seq 1 "$LAUNCHES"); do
     if [ "$end_at" -lt $((started + LAUNCH_SECONDS)) ]; then end_at=$((started + LAUNCH_SECONDS)); fi
     sleep_until "$end_at"
   else
+    if [ -n "$SERIES_S" ]; then
+      at=$((SECONDS - started + SERIES_S))
+      while [ "$at" -le "$LAUNCH_SECONDS" ]; do
+        sleep_until $((started + at))
+        series_sample $((SECONDS - started))
+        at=$((at + SERIES_S))
+      done
+    fi
     sleep_until $((started + LAUNCH_SECONDS))
   fi
   if [ -n "$sampler" ]; then wait "$sampler" || true; fi
