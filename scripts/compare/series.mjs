@@ -8,29 +8,17 @@
 // series.hbs is the page. Handlebars comes from tool/ (npm ci there first).
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
+import { groupBy, sdks, take } from './lib.mjs';
 
 const Handlebars = createRequire(new URL('../../tool/package.json', import.meta.url))('handlebars');
 const page = Handlebars.compile(fs.readFileSync(new URL('series.hbs', import.meta.url), 'utf8'));
 
 const args = process.argv.slice(2);
-const take = (name, fallback) => {
-  const i = args.indexOf(`--${name}`);
-  return i < 0 ? fallback : args.splice(i, 2)[1];
-};
-const out = take('out', 'series.html');
-const reference = take('reference-name', 'Reference SDK');
-const second = take('second-name', 'Second reference SDK');
+const out = take(args, 'out', 'series.html');
+const SDKS = sdks(args);
 const samples = args.flatMap((f) => fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)));
 if (!samples.length) throw new Error('No readings given');
 
-const SDKS = [
-  ['none', 'No SDK', '#9aa0a6'],
-  ['reference', reference, '#7b4fc9'],
-  ['both', `${reference} + Oodle`, '#d97706'],
-  ['oodle', 'Oodle only', '#1f6feb'],
-  ['sentry', second, '#0f9d8a'],
-  ['both-sentry', `${second} + Oodle`, '#c2415b'],
-];
 const rate = (get) => (s, prev) => {
   if (!prev || typeof get(s) !== 'number' || typeof get(prev) !== 'number' || s.t_s <= prev.t_s) return null;
   return (get(s) - get(prev)) / (s.t_s - prev.t_s) / 10;
@@ -52,8 +40,9 @@ function chart(title, value, rows) {
     return { name, color, points };
   }).filter((l) => l.points.length);
   if (!series.length) return null;
-  const end = Math.max(...series.flatMap((l) => l.points.map(([t]) => t)));
-  const max = Math.max(...series.flatMap((l) => l.points.map(([, v]) => v)), 1) * 1.05;
+  const all = series.flatMap((l) => l.points);
+  const end = Math.max(...all.map(([t]) => t));
+  const max = Math.max(...all.map(([, v]) => v), 1) * 1.05;
   const x = (t) => LEFT + (t / end) * (W - LEFT - 8);
   const y = (v) => H - BOTTOM - (v / max) * (H - BOTTOM - 8);
   const ticks = [0, 1, 2, 3, 4].map((i) => {
@@ -61,7 +50,6 @@ function chart(title, value, rows) {
     const t = (end * i) / 4;
     return {
       y: y(v),
-      valueY: y(v) + 4,
       value: max < 10 ? v.toFixed(1) : Math.round(v),
       x: x(t),
       minutes: Math.round(t / 6) / 10,
@@ -72,11 +60,13 @@ function chart(title, value, rows) {
   return { title, ticks, lines };
 }
 
-const platforms = [...new Set(samples.map((s) => s.platform))].map((p) => {
-  const rows = samples.filter((s) => s.platform === p);
-  return { name: p === 'ios' ? 'iOS' : 'Android', charts: SIGNALS.map(([title, value]) => chart(title, value, rows)).filter(Boolean) };
-});
+// One section for each platform and replay setting: in one line, the
+// readings of two walks would give wrong CPU rates.
+const sections = [...groupBy(samples, (s) => `${s.platform} ${s.replay}`).values()].map((rows) => ({
+  name: `${rows[0].platform === 'ios' ? 'iOS' : 'Android'}, replay ${rows[0].replay}`,
+  charts: SIGNALS.map(([title, value]) => chart(title, value, rows)).filter(Boolean),
+}));
 fs.writeFileSync(
   out,
-  page({ platforms, width: W, height: H, left: LEFT, right: W - 8, valueX: LEFT - 6, timeY: H - 8 }),
+  page({ sections, width: W, height: H, left: LEFT, right: W - 8, valueX: LEFT - 6, timeY: H - 8 }),
 );

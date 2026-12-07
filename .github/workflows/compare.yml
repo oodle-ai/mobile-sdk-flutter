@@ -127,7 +127,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       # series.mjs draws the long walk with a template (tool/package.json).
-      - if: inputs.endurance_min != '' && inputs.endurance_min != '0'
+      - if: env.ENDURANCE_MIN != '0'
         run: npm ci
         working-directory: tool
       - name: Compare on the emulator
@@ -192,7 +192,7 @@ jobs:
           brew install cameroncooke/axe/axe
           command -v axe
       # series.mjs draws the long walk with a template (tool/package.json).
-      - if: inputs.endurance_min != '' && inputs.endurance_min != '0'
+      - if: env.ENDURANCE_MIN != '0'
         run: npm ci
         working-directory: tool
       - name: Compare on the simulator

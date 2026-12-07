@@ -52,7 +52,14 @@ read -r -a providers <<< "$PROVIDERS"
 check_providers "${providers[@]}"
 check_load "$COST_STEPS" "$COST_STEP_MS" "$COST_ROWS"
 ENDURANCE_MIN="${ENDURANCE_MIN:-0}"
-if [ "$ENDURANCE_MIN" -gt 0 ]; then SKIP_PARITY=1; fi
+if [ "$ENDURANCE_MIN" -gt 0 ]; then
+  SKIP_PARITY=1
+  # series.mjs needs it after the long walks: stop now without it.
+  if ! (cd "$REPO/tool" && node -e 'require.resolve("handlebars")') 2> /dev/null; then
+    echo "Do npm ci in tool/ first: series.mjs needs handlebars" >&2
+    exit 2
+  fi
+fi
 . "$HERE/../ci/device.sh"
 
 if [ "$PLATFORM" = android ]; then

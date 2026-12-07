@@ -11,7 +11,7 @@
 </style>
 <h1>Performance over time</h1>
 <p>One launch for each setup, so small differences between lines can be noise.</p>
-{{#each platforms}}
+{{#each sections}}
 <h2>{{name}}</h2>
 {{#each charts}}
 <figure>
@@ -20,7 +20,7 @@
   <svg viewBox="0 0 {{@root.width}} {{@root.height}}" width="100%">
     {{#each ticks}}
     <line x1="{{@root.left}}" x2="{{@root.right}}" y1="{{y}}" y2="{{y}}" stroke="#e5e5e5"/>
-    <text x="{{@root.valueX}}" y="{{valueY}}" text-anchor="end">{{value}}</text>
+    <text x="{{@root.valueX}}" y="{{y}}" dy="4" text-anchor="end">{{value}}</text>
     <text x="{{x}}" y="{{@root.timeY}}" text-anchor="{{anchor}}">{{minutes}} min</text>
     {{/each}}
     {{#each lines}}

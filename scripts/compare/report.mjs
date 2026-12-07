@@ -8,15 +8,11 @@
 // Loads are shown in the order given. A bar is the median over the rounds;
 // its line is the lowest to the highest round.
 import fs from 'node:fs';
+import { sdks, take } from './lib.mjs';
 
 const args = process.argv.slice(2);
-const take = (name, fallback) => {
-  const i = args.indexOf(`--${name}`);
-  return i < 0 ? fallback : args.splice(i, 2)[1];
-};
-const out = take('out', 'report.html');
-const reference = take('reference-name', 'Reference SDK');
-const second = take('second-name', 'Second reference SDK');
+const out = take(args, 'out', 'report.html');
+const SDKS = sdks(args);
 const inputs = args.map((a) => {
   const m = /^([^:]+):([^=]+)=(.+)$/.exec(a);
   if (!m) throw new Error(`Not <platform>:<load>=<cost.json>: ${a}`);
@@ -24,14 +20,6 @@ const inputs = args.map((a) => {
 });
 if (!inputs.length) throw new Error('No cost.json given');
 
-const SDKS = [
-  ['none', 'No SDK', '#9aa0a6'],
-  ['reference', reference, '#7b4fc9'],
-  ['both', `${reference} + Oodle`, '#d97706'],
-  ['sentry', second, '#0f9d8a'],
-  ['both-sentry', `${second} + Oodle`, '#c2415b'],
-  ['oodle', 'Oodle only', '#1f6feb'],
-];
 const SIGNALS = [
   ['dart_to_ready_ms', 'Start: Dart to ready (ms)'],
   ['first_frame_ms', 'First frame (ms)'],
