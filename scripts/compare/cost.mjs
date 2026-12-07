@@ -247,9 +247,52 @@ const lines = [
   '',
   `Per launch: the median over rounds of the mean over the launches of a round (for the start times, of the median: one slow or fast start does not move it). In brackets: the difference from the launches with no SDK (the median over rounds; then the lowest…highest round). For no SDK, in brackets: its lowest…highest round, the noise of the device. SDK settings: ${settings || '–'}. Order of the SDKs in each round: ${roundOrder || '–'}.`,
   '',
+];
+// For a run with both SDKs in one app: each measure without the reference
+// SDK, with it, and with it and Oodle, side by side.
+const SIDE_BY_SIDE = [
+  ['CPU ms', 'cpu_ms', 0],
+  ['Main thread ms', 'main_ms', 0],
+  ['UI thread ms', 'ui_thread_ms', 0],
+  ['Memory KB', 'mem_kb', 0],
+  ['Dart to ready ms', 'dart_to_ready_ms', 0],
+  ['First frame ms', 'first_frame_ms', 0],
+  ['Janky frames', 'janky', 1],
+  ['UI frames per s', 'ui_fps', 1],
+  ['Slow frames', 'slow_frames', 1],
+  ['Frozen frames', 'frozen_frames', 1],
+  ['Screen change ms', 'navigation_ms', 0],
+  ['App request ms', 'request_ms', 0],
+  ['Tap to frame ms', 'tap_ms', 0],
+  ['Requests', 'requests', 1],
+  ['Events KB', 'events_kb', 1],
+  ['Replay KB', 'replay_kb', 1],
+  ['Span requests', 'span_requests', 1],
+  ['Spans KB', 'spans_kb', 1],
+];
+for (const both of rows.filter((r) => r.provider in WITHOUT_OODLE)) {
+  const name = WITHOUT_OODLE[both.provider];
+  const find = (provider) => rows.find((r) => r.provider === provider && r.replay === both.replay);
+  const columns = [find('none'), find(name), both];
+  lines.push(
+    '',
+    `### Replay ${both.replay}`,
+    '',
+    `| Per launch | Without ${name} | With ${name} | With ${name} + Oodle |`,
+    '|---|---|---|---|',
+  );
+  for (const [title, field, digits] of SIDE_BY_SIDE) {
+    if (columns.every((r) => num(r?.[field], digits) === '–')) continue;
+    // With no SDK there are no uploads.
+    const value = (r) => (r?.provider === 'none' && NETWORK.includes(field) ? num(0, digits) : num(r?.[field], digits));
+    lines.push(`| ${title} | ${columns.map(value).join(' | ')} |`);
+  }
+}
+lines.push(
+  '',
   '| Replay | SDK | Launches | CPU ms | Main thread ms | UI thread ms | Memory KB | Dart to ready ms | First frame ms | Janky frames |',
   '|---|---|---|---|---|---|---|---|---|---|',
-];
+);
 for (const r of rows) {
   lines.push(
     `| ${r.replay} | ${sdkName(r)} | ${r.launches} | ${withDelta(r, 'cpu_ms')} | ${withDelta(r, 'main_ms')} | ${withDelta(r, 'ui_thread_ms')} | ${withDelta(r, 'mem_kb')} | ${withDelta(r, 'dart_to_ready_ms')} | ${withDelta(r, 'first_frame_ms')} | ${withDelta(r, 'janky', 1)} |`,
@@ -264,36 +307,6 @@ if (vitals.size) {
   for (const r of rows) {
     lines.push(
       `| ${r.replay} | ${sdkName(r)} | ${withDelta(r, 'ui_fps', 1)} | ${withDelta(r, 'slow_frames', 1)} | ${withDelta(r, 'frozen_frames', 1)} | ${withDelta(r, 'navigation_ms')} | ${withDelta(r, 'request_ms')} | ${withDelta(r, 'tap_ms')} |`,
-    );
-  }
-}
-if (added.length) {
-  const COLUMNS = [
-    ['CPU ms', 'cpu_ms', 0],
-    ['Memory KB', 'mem_kb', 0],
-    ['Dart to ready ms', 'dart_to_ready_ms', 0],
-    ...(vitals.size
-      ? [
-          ['Slow frames', 'slow_frames', 1],
-          ['Screen change ms', 'navigation_ms', 0],
-          ['Tap to frame ms', 'tap_ms', 0],
-        ]
-      : []),
-    ['Requests', 'requests', 1],
-    ['Events KB', 'events_kb', 1],
-    ['Replay KB', 'replay_kb', 1],
-  ];
-  const cell = (d, digits) => (d ? `${signed(d.median, digits)} (${signed(d.min, digits)}…${signed(d.max, digits)})` : '–');
-  lines.push(
-    '',
-    'What Oodle adds to an app that already has the reference SDK (the median difference over the rounds; in brackets the lowest…highest round):',
-    '',
-    `| Replay | Compared | ${COLUMNS.map(([title]) => title).join(' | ')} |`,
-    `|---|---|${COLUMNS.map(() => '---|').join('')}`,
-  );
-  for (const a of added) {
-    lines.push(
-      `| ${a.replay} | ${a.provider} − ${WITHOUT_OODLE[a.provider]} | ${COLUMNS.map(([, field, digits]) => cell(a[field], digits)).join(' | ')} |`,
     );
   }
 }
