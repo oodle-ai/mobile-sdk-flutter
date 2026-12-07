@@ -247,9 +247,9 @@ for i in $(seq 1 "$LAUNCHES"); do
   frames=$(frames_json || true)
   if [ "$ended" = true ]; then cpu= threads= mem=; fi
   if [ "$end" = kill ]; then kill_app; fi
-  printf '{"platform":"%s","provider":"%s","replay":"%s","settings":"%s","order":"%s","fetch":"%s","taps":[%s],"taps_missed":[%s],"frames_reset_ms":[%s,%s],"round":"%s","launch":%d,"name":"%s","seed":%d,"end":"%s","start_ms":%s,"cpu_ms":%s,"threads":%s,"mem_kb":%s,"frames":%s,"app_ended":%s}\n' \
+  printf '{"platform":"%s","provider":"%s","replay":"%s","settings":"%s","order":"%s","fetch":"%s","taps":[%s],"taps_missed":[%s],"frames_reset_ms":[%s,%s],"round":"%s","launch":%d,"name":"%s","seed":%d,"end":"%s","start_ms":%s,"cpu_ms":%s,"threads":%s,"mem_kb":%s,"frames":%s,"app_ended":%s,"vitals_on":%s}\n' \
     "$PLATFORM" "$PROVIDER" "$REPLAY" "$SDK_SETTINGS" "$order" "$fetch" "${taps%,}" "${missed%,}" "$reset_from" "$reset_to" "$ROUND" "$i" "$name" $((SEED + i)) "$end" \
-    "${START_MS:-null}" "${cpu:-null}" "${threads:-null}" "${mem:-null}" "${frames:-null}" "$ended" >> "$LAUNCHES_FILE"
+    "${START_MS:-null}" "${cpu:-null}" "${threads:-null}" "${mem:-null}" "${frames:-null}" "$ended" "$VITALS_JSON" >> "$LAUNCHES_FILE"
   echo "$name: $order, fetch $fetch, taps [${taps%,}]${missed:+, not made [${missed%,}]}, end $end, start ${START_MS:--} ms, cpu ${cpu:--} ms ${threads:-}, mem ${mem:--} KB$([ "$ended" = true ] && echo ', the app ended before the measures')"
 done
 

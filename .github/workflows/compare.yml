@@ -61,10 +61,10 @@ on:
 permissions:
   contents: read
 
-# One run for each branch, reference SDK and load: a run must not cancel
-# a run with the other SDK or another load. The daily run has no input.
+# One run for each branch and set of inputs: a run must not cancel a run
+# that measures something else. The daily run has no input.
 concurrency:
-  group: compare-${{ github.ref }}-${{ inputs.reference || 'daily' }}-${{ inputs.providers }}-${{ inputs.steps }}-${{ inputs.step_ms }}-${{ inputs.rows }}-${{ inputs.cost_minutes }}
+  group: compare-${{ github.ref }}-${{ inputs.reference || 'daily' }}-${{ inputs.providers }}-${{ inputs.steps }}-${{ inputs.step_ms }}-${{ inputs.rows }}-${{ inputs.cost_minutes }}-${{ inputs.vitals }}-${{ inputs.cost_rounds }}-${{ inputs.cost_launches }}-${{ inputs.parity_launches }}
   cancel-in-progress: true
 
 env:

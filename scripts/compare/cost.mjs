@@ -113,8 +113,12 @@ function roundsOf(provider, replay, group) {
     const values = Object.fromEntries(
       Object.entries(DEVICE).map(([k, get]) => [k, MEDIAN_OF_LAUNCHES.has(k) ? median(numbers(ls.map(get))) : mean(ls.map(get))]),
     );
+    // The SDKs of this provider that sent no replay in the round. Both
+    // SDKs of a combined provider record, so each one is checked.
+    const sdks = provider === 'none' ? [] : provider in WITHOUT_OODLE ? ['oodle', WITHOUT_OODLE[provider]] : [provider];
     rounds.set(round, {
       ...values,
+      no_replay: sdks.filter((sdk) => !mine.some((r) => r.sdk === sdk && wireBytes(r).replay > 0)),
       requests: (mine.length - spans.length) / n,
       events_kb: kb('events'),
       replay_kb: kb('replay'),
@@ -157,9 +161,12 @@ for (const g of groups.values()) {
   const lags = [...g.rounds.values()].flatMap((r) => r.lags);
   // Launches without a measure (the app was not found, or a tool gave
   // nothing). The means leave them out, so the report names them.
-  row.missing = Object.fromEntries(
-    ['cpu_ms', 'mem_kb'].map((f) => [f, launches.filter((l) => l.provider === g.provider && l.replay === g.replay && typeof DEVICE[f](l) !== 'number').length]),
-  );
+  const own = launches.filter((l) => l.provider === g.provider && l.replay === g.replay);
+  row.missing = Object.fromEntries(['cpu_ms', 'mem_kb'].map((f) => [f, own.filter((l) => typeof DEVICE[f](l) !== 'number').length]));
+  // A walk that did not end before its launch did sends no vitals.
+  row.missing.vitals = own.filter((l) => l.vitals_on && !l.vitals).length;
+  row.no_replay = {};
+  for (const sdk of [...g.rounds.values()].flatMap((r) => r.no_replay)) row.no_replay[sdk] = (row.no_replay[sdk] ?? 0) + 1;
   row.lag_p50_ms = percentile(lags, 50);
   row.lag_p95_ms = percentile(lags, 95);
   rows.push(row);
@@ -346,11 +353,11 @@ if (framesReset) {
 }
 // An SDK that sent no replay in launches with replay on did no replay
 // work, so its numbers there are not comparable with the other SDK's.
-for (const r of rows) {
-  if (r.provider !== 'none' && r.replay === 'on' && !r.replay_kb) {
+for (const r of rows.filter((x) => x.replay === 'on')) {
+  for (const [sdk, n] of Object.entries(r.no_replay)) {
     lines.push(
       '',
-      `**${r.provider} sent no replay with replay on**, so its CPU, memory and bytes in that row leave out replay work: they are lower than in an app where its replay records.`,
+      `**${sdk} sent no replay with replay on** (${r.provider}, ${n} of ${r.rounds} rounds), so the CPU, memory and bytes in that row leave out replay work: they are lower than in an app where its replay records.`,
     );
   }
 }

@@ -21,7 +21,9 @@
 #   of the number of providers, so each runs in each place of a round as
 #   often), MINUTES (default 0: run ROUNDS rounds. More than 0: ignore
 #   ROUNDS, and run until each provider has had at least this many minutes
-#   of launches, then complete the turn of the order), LAUNCHES per provider and round (default 10, as soak.sh), STEPS
+#   of launches, then complete the turn of the order), MAX_MINUTES (default
+#   170: with MINUTES, start no round that would end after this time, so
+#   the report is written before the job time limit), LAUNCHES per provider and round (default 10, as soak.sh), STEPS
 #   (default 12), PROVIDERS (default "none oodle reference"; "none oodle
 #   sentry" measures the second reference SDK; scripts/compare/run.sh sets
 #   it from REFERENCE; "none sentry both-sentry" measures what Oodle adds
@@ -35,11 +37,15 @@ PLATFORM="${1:?android|ios}"
 OUT="${2:?collector dir}"
 ROUNDS="${ROUNDS:-6}"
 MINUTES="${MINUTES:-0}"
+MAX_MINUTES="${MAX_MINUTES:-170}"
 PROVIDERS="${PROVIDERS:-none oodle reference}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 export SDK_SETTINGS="${SDK_SETTINGS:-shipped}"
 
 read -r -a providers <<< "$PROVIDERS"
+. "$HERE/check-settings.sh"
+check_providers "${providers[@]}"
+check_load "${STEPS:-12}" "${STEP_MS:-800}" "${ROWS:-0}"
 if [ "$MINUTES" -eq 0 ] && [ $((ROUNDS % ${#providers[@]})) -ne 0 ]; then
   echo "ROUNDS ($ROUNDS) is not a multiple of the ${#providers[@]} providers: some run first more often" >&2
 fi
@@ -53,7 +59,15 @@ done_after() {
 }
 SECONDS=0
 round=0
+round_seconds=0
+cut=
 until done_after "$round"; do
+  if [ "$MINUTES" -gt 0 ] && [ "$round" -gt 0 ] && [ $((SECONDS + round_seconds)) -gt $((MAX_MINUTES * 60)) ]; then
+    cut="**The run stopped after $round rounds** to end in $MAX_MINUTES minutes (MAX_MINUTES): a setup can have less than $MINUTES minutes of launches, and some ran first more often."
+    echo "$cut" >&2
+    break
+  fi
+  from=$SECONDS
   round=$((round + 1))
   for k in $(seq 0 $((${#providers[@]} - 1))); do
     provider=${providers[$(((round - 1 + k) % ${#providers[@]}))]}
@@ -61,8 +75,13 @@ until done_after "$round"; do
     PROVIDER="$provider" ROUND="$round" SEED=$((round * 1000)) \
       bash "$HERE/soak.sh" "$PLATFORM" "$OUT"
   done
+  round_seconds=$((SECONDS - from))
 done
 node "$HERE/cost.mjs" --out "$OUT" --platform "$PLATFORM"
+if [ -n "$cut" ]; then
+  { echo; echo "$cut"; } >> "$OUT/cost.md"
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then { echo; echo "$cut"; } >> "$GITHUB_STEP_SUMMARY"; fi
+fi
 if [ "$PLATFORM" = ios ] && [ "${PROFILE:-on}" = on ]; then
   mkdir -p "$OUT/profile"
   for provider in "${providers[@]}"; do
