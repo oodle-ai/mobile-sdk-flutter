@@ -126,6 +126,10 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      # series.mjs draws the long walk with a template (tool/package.json).
+      - if: inputs.endurance_min != '' && inputs.endurance_min != '0'
+        run: npm ci
+        working-directory: tool
       - name: Compare on the emulator
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
@@ -187,6 +191,10 @@ jobs:
         run: |
           brew install cameroncooke/axe/axe
           command -v axe
+      # series.mjs draws the long walk with a template (tool/package.json).
+      - if: inputs.endurance_min != '' && inputs.endurance_min != '0'
+        run: npm ci
+        working-directory: tool
       - name: Compare on the simulator
         run: bash scripts/compare/run.sh ios "$APP_PATH" "$RUNNER_TEMP/compare"
       - if: always()

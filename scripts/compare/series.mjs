@@ -5,7 +5,12 @@
 // Usage: series.mjs --out series.html [--reference-name <name>]
 //          [--second-name <name>] <series.ndjson> ...
 // CPU is the share of one core between two readings (it can be over 100%).
+// series.hbs is the page. Handlebars comes from tool/ (npm ci there first).
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
+
+const Handlebars = createRequire(new URL('../../tool/package.json', import.meta.url))('handlebars');
+const page = Handlebars.compile(fs.readFileSync(new URL('series.hbs', import.meta.url), 'utf8'));
 
 const args = process.argv.slice(2);
 const take = (name, fallback) => {
@@ -37,46 +42,41 @@ const SIGNALS = [
   ['Main thread CPU (% of one core)', rate((s) => s.threads?.main)],
   ['Memory (MB)', (s) => (typeof s.mem_kb === 'number' ? s.mem_kb / 1024 : null)],
 ];
-const escape = (s) => String(s).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 const [W, H, LEFT, BOTTOM] = [720, 240, 44, 28];
 
+/** What series.hbs draws for one signal, or null with no readings of it. */
 function chart(title, value, rows) {
-  const lines = SDKS.map(([id, name, color]) => {
+  const series = SDKS.map(([id, name, color]) => {
     const own = rows.filter((r) => r.provider === id).sort((a, b) => a.t_s - b.t_s);
     const points = own.map((s, i) => [s.t_s, value(s, own[i - 1])]).filter(([, v]) => v !== null);
     return { name, color, points };
   }).filter((l) => l.points.length);
-  if (!lines.length) return '';
-  const end = Math.max(...lines.flatMap((l) => l.points.map(([t]) => t)));
-  const max = Math.max(...lines.flatMap((l) => l.points.map(([, v]) => v)), 1) * 1.05;
+  if (!series.length) return null;
+  const end = Math.max(...series.flatMap((l) => l.points.map(([t]) => t)));
+  const max = Math.max(...series.flatMap((l) => l.points.map(([, v]) => v)), 1) * 1.05;
   const x = (t) => LEFT + (t / end) * (W - LEFT - 8);
   const y = (v) => H - BOTTOM - (v / max) * (H - BOTTOM - 8);
-  let svg = '';
-  for (let i = 0; i <= 4; i++) {
+  const ticks = [0, 1, 2, 3, 4].map((i) => {
     const v = (max * i) / 4;
-    svg += `<line x1="${LEFT}" x2="${W - 8}" y1="${y(v)}" y2="${y(v)}" stroke="#e5e5e5"/><text x="${LEFT - 6}" y="${y(v) + 4}" text-anchor="end">${max < 10 ? v.toFixed(1) : Math.round(v)}</text>`;
     const t = (end * i) / 4;
-    svg += `<text x="${x(t)}" y="${H - 8}" text-anchor="${i === 4 ? 'end' : 'middle'}">${Math.round(t / 6) / 10} min</text>`;
-  }
-  for (const l of lines) {
-    svg += `<polyline fill="none" stroke="${l.color}" stroke-width="2" points="${l.points.map(([t, v]) => `${x(t).toFixed(1)},${y(v).toFixed(1)}`).join(' ')}"><title>${escape(l.name)}</title></polyline>`;
-  }
-  const legend = lines.map((l) => `<span><i style="background:${l.color}"></i>${escape(l.name)}</span>`).join('');
-  return `<figure><figcaption>${escape(title)}</figcaption><div>${legend}</div><svg viewBox="0 0 ${W} ${H}" width="100%">${svg}</svg></figure>`;
+    return {
+      y: y(v),
+      valueY: y(v) + 4,
+      value: max < 10 ? v.toFixed(1) : Math.round(v),
+      x: x(t),
+      minutes: Math.round(t / 6) / 10,
+      anchor: i === 4 ? 'end' : 'middle',
+    };
+  });
+  const lines = series.map((l) => ({ ...l, points: l.points.map(([t, v]) => `${x(t).toFixed(1)},${y(v).toFixed(1)}`).join(' ') }));
+  return { title, ticks, lines };
 }
 
-const platforms = [...new Set(samples.map((s) => s.platform))];
-const body = platforms
-  .map((p) => {
-    const rows = samples.filter((s) => s.platform === p);
-    return `<h2>${p === 'ios' ? 'iOS' : 'Android'}</h2>${SIGNALS.map(([title, value]) => chart(title, value, rows)).join('')}`;
-  })
-  .join('');
+const platforms = [...new Set(samples.map((s) => s.platform))].map((p) => {
+  const rows = samples.filter((s) => s.platform === p);
+  return { name: p === 'ios' ? 'iOS' : 'Android', charts: SIGNALS.map(([title, value]) => chart(title, value, rows)).filter(Boolean) };
+});
 fs.writeFileSync(
   out,
-  `<!doctype html><meta charset="utf-8"><title>Performance over time</title><style>
-body{font:14px system-ui;max-width:760px;margin:24px auto;color:#1a1a1a}svg text{font-size:11px;fill:#555}
-figure{margin:0 0 20px;break-inside:avoid}figcaption{font-weight:600}span{margin-right:14px}
-i{display:inline-block;width:10px;height:10px;margin-right:5px}</style>
-<h1>Performance over time</h1><p>One launch for each setup, so small differences between lines can be noise.</p>${body}`,
+  page({ platforms, width: W, height: H, left: LEFT, right: W - 8, valueX: LEFT - 6, timeY: H - 8 }),
 );

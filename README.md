@@ -578,7 +578,7 @@ many minutes of launches.
 
 To see CPU and memory over time, add `-f endurance_min=30`: each SDK
 setup then gets one long walk of that duration, in place of the parity
-and cost parts.
+and cost parts. For a local run, do `npm ci` in `tool/` first.
 
 For a local run, set `PROVIDERS`, `COST_STEPS`, `COST_STEP_MS`,
 `COST_ROWS`, `COST_VITALS` and `COST_MINUTES` for `run.sh`. `scripts/compare/report.mjs`
