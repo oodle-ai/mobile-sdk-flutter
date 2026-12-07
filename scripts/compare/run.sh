@@ -111,10 +111,8 @@ fi
 if [ "$ENDURANCE_MIN" -gt 0 ]; then
   start_collector "$OUT/endurance"
   for provider in "${providers[@]}"; do
-    # Two times the steps that fit in the time, so the walk does not end.
-    PROVIDER="$provider" ROUND=endurance LAUNCHES=1 TAPS=off SDK_SETTINGS=shipped \
-      LAUNCH_SECONDS=$((ENDURANCE_MIN * 60)) SERIES_S="${SERIES_S:-10}" \
-      STEPS=$((ENDURANCE_MIN * 60000 * 2 / COST_STEP_MS)) STEP_MS="$COST_STEP_MS" ROWS="$COST_ROWS" \
+    PROVIDER="$provider" ROUND=endurance LAUNCHES=1 SDK_SETTINGS=shipped \
+      WALK_MINUTES="$ENDURANCE_MIN" STEP_MS="$COST_STEP_MS" ROWS="$COST_ROWS" \
       bash "$HERE/soak.sh" "$PLATFORM" "$OUT/endurance"
   done
   stop_collector

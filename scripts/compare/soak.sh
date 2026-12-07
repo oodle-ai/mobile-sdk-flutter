@@ -53,11 +53,10 @@
 #   SDK_SETTINGS  ci|shipped: the upload and log settings of both SDKs
 #             (example/lib/config.dart, default ci)
 #   REFERENCE_DEBUG  1 starts the reference SDKs with their debug logs, in the device log
-#   LAUNCH_SECONDS  how long each launch stays in front (default: enough
-#             for the steps). With more STEPS than that, the walk goes on all
-#             the time. Use it with TAPS=off.
-#   SERIES_S  with TAPS=off, reads CPU and memory each SERIES_S seconds while
-#             the app is in front, into <collector dir>/series.ndjson
+#   WALK_MINUTES  each launch is one walk that goes on for this long, in
+#             place of STEPS (default: off). It reads CPU and memory each
+#             SERIES_S seconds (default 10) into <collector dir>/series.ndjson.
+#             It has no taps and no last start to send what was saved.
 #   LAUNCHES_FILE  where each launch adds its line (default
 #             <collector dir>/launches.ndjson)
 #   SAMPLE_DIR  iOS: samples the app with macOS `sample` during each walk
@@ -89,8 +88,15 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 # A walk waits from 0.5 to 1.5 times STEP_MS before each step, after 3 s for the first
 # view, and sends its last action 1 s after the last step. The rest is
 # time to start.
-LAUNCH_SECONDS="${LAUNCH_SECONDS:-$((8 + (STEPS * STEP_MS * 3 / 2 + 999) / 1000))}"
-SERIES_S="${SERIES_S:-}"
+LAUNCH_SECONDS=$((8 + (STEPS * STEP_MS * 3 / 2 + 999) / 1000))
+WALK_MINUTES="${WALK_MINUTES:-}"
+SERIES_S="${SERIES_S:-10}"
+if [ -n "$WALK_MINUTES" ]; then
+  LAUNCH_SECONDS=$((WALK_MINUTES * 60))
+  # Two times the steps that fit in the time, so the walk does not end.
+  STEPS=$((WALK_MINUTES * 60000 * 2 / STEP_MS))
+  TAPS=off
+fi
 # With taps, the walk stops at its middle step (TAP_STEP, as in
 # example/lib/soak.dart) until CI made them. After the taps, the launch
 # runs for the steps from TAP_STEP to the end, the last action, the forced
@@ -123,14 +129,20 @@ close_tap_window() { curl -sS -X POST "$COLLECTOR/fixture/tap-window?name=$1" > 
 # The process <pid> of the app still runs.
 pid_alive() { [ -n "$1" ] && app_pid | tr ' ' '\n' | grep -x "$1" > /dev/null; }
 
+# Sets cpu, threads and mem of the app process. A process that is gone
+# gives empty values: without `|| true`, its measure stops the script.
+measure() {
+  cpu=$(cpu_ms "$pid" || true)
+  threads=$(thread_cpu_json "$pid" || true)
+  mem=$(mem_kb "$pid" || true)
+}
+
 # One reading of the running app, <t> seconds after its start. The CPU
 # counters are totals since the process started: series.mjs takes the
 # differences.
 series_sample() {
   local cpu threads mem
-  cpu=$(cpu_ms "$pid" || true)
-  threads=$(thread_cpu_json "$pid" || true)
-  mem=$(mem_kb "$pid" || true)
+  measure
   printf '{"platform":"%s","provider":"%s","replay":"%s","name":"%s","t_s":%d,"cpu_ms":%s,"threads":%s,"mem_kb":%s}\n' \
     "$PLATFORM" "$PROVIDER" "$REPLAY" "$name" "$1" "${cpu:-null}" "${threads:-null}" "${mem:-null}" >> "$OUT/series.ndjson"
 }
@@ -237,7 +249,7 @@ for i in $(seq 1 "$LAUNCHES"); do
     if [ "$end_at" -lt $((started + LAUNCH_SECONDS)) ]; then end_at=$((started + LAUNCH_SECONDS)); fi
     sleep_until "$end_at"
   else
-    if [ -n "$SERIES_S" ]; then
+    if [ -n "$WALK_MINUTES" ]; then
       at=$((SECONDS - started + SERIES_S))
       while [ "$at" -le "$LAUNCH_SECONDS" ]; do
         sleep_until $((started + at))
@@ -251,8 +263,7 @@ for i in $(seq 1 "$LAUNCHES"); do
   # A killed app is measured before the kill. The other ends are measured
   # after the background, so the work that the SDKs do on the way to the
   # background counts. A process that ended (a crash) has no measures:
-  # each one is empty, and the launch records that the app ended. Without
-  # `|| true`, a measure of a process that is gone stops the script.
+  # each one is empty, and the launch records that the app ended.
   case "$end" in
     kill)
       ;;
@@ -267,9 +278,7 @@ for i in $(seq 1 "$LAUNCHES"); do
   esac
   ended=false
   pid_alive "$pid" || ended=true
-  cpu=$(cpu_ms "$pid" || true)
-  threads=$(thread_cpu_json "$pid" || true)
-  mem=$(mem_kb "$pid" || true)
+  measure
   frames=$(frames_json || true)
   if [ "$ended" = true ]; then cpu= threads= mem=; fi
   if [ "$end" = kill ]; then kill_app; fi
@@ -281,18 +290,20 @@ done
 
 # One more start sends what the SDKs saved: the last launch, or one whose
 # send did not finish. Its scenario is not a soak walk.
-set_scenario "flush-$PREFIX" "$SEED"
-start_app
-# The second reference SDK sends what it saved on disk at start, and
-# walks_done() cannot see when it is done: the flush start runs at least
-# this long with it.
-case "$PROVIDER" in
-  sentry | both-sentry) sleep "${FLUSH_WAIT:-20}" ;;
-esac
-for _ in $(seq 1 90); do
-  [ "$(walks_done)" -ge "$LAUNCHES" ] && break
-  sleep 1
-done
-echo "walks that reached the collector: $(walks_done) of $LAUNCHES"
+if [ -z "$WALK_MINUTES" ]; then
+  set_scenario "flush-$PREFIX" "$SEED"
+  start_app
+  # The second reference SDK sends what it saved on disk at start, and
+  # walks_done() cannot see when it is done: the flush start runs at least
+  # this long with it.
+  case "$PROVIDER" in
+    sentry | both-sentry) sleep "${FLUSH_WAIT:-20}" ;;
+  esac
+  for _ in $(seq 1 90); do
+    [ "$(walks_done)" -ge "$LAUNCHES" ] && break
+    sleep 1
+  done
+  echo "walks that reached the collector: $(walks_done) of $LAUNCHES"
+fi
 kill_app
 curl -fsS -X POST "$COLLECTOR/fixture/scenario" -d '{"name":"none"}' > /dev/null
