@@ -362,3 +362,26 @@ export function writeReport(out, file, markdown) {
   fs.writeFileSync(path.join(out, file), markdown);
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${markdown}\n`);
 }
+
+/**
+ * The value after `--<name>` in `args`, or `fallback`. It removes the two
+ * from `args`, so what stays are the files.
+ */
+export function take(args, name, fallback) {
+  const i = args.indexOf(`--${name}`);
+  return i < 0 ? fallback : args.splice(i, 2)[1];
+}
+
+/** [provider, name, color] of each setup in the charts (report.mjs, series.mjs). */
+export const sdks = (args) => {
+  const reference = take(args, 'reference-name', 'Reference SDK');
+  const second = take(args, 'second-name', 'Second reference SDK');
+  return [
+    ['none', 'No SDK', '#9aa0a6'],
+    ['reference', reference, '#7b4fc9'],
+    ['both', `${reference} + Oodle`, '#d97706'],
+    ['sentry', second, '#0f9d8a'],
+    ['both-sentry', `${second} + Oodle`, '#c2415b'],
+    ['oodle', 'Oodle only', '#1f6feb'],
+  ];
+};

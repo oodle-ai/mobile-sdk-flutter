@@ -7,7 +7,9 @@ name: Compare with the reference SDK
 # example/lib/telemetry/sentry.dart). The daily run compares with the
 # first one with and without replay, and with the second one with replay
 # only, so it adds one job per platform. A run on request compares with
-# the one that the input chooses, with and without replay.
+# the one that the input chooses, with and without replay. With
+# endurance_min, it runs one long walk for each setup with replay, in
+# place of parity and cost, and charts CPU and memory over time.
 #   parity  both SDKs on the same launches; where their data differs,
 #           one of them is wrong. A difference fails the job, unless
 #           scripts/compare/parity-allowlist.json explains it.
@@ -34,6 +36,11 @@ on:
         default: '6'
       cost_minutes:
         description: 'Minimum minutes of launches for each SDK, for cost (0: use cost_rounds)'
+        type: choice
+        options: ['0', '15', '30']
+        default: '0'
+      endurance_min:
+        description: 'Minutes of one long walk for each SDK, charted over time, in place of parity and cost (0: none)'
         type: choice
         options: ['0', '15', '30']
         default: '0'
@@ -64,7 +71,7 @@ permissions:
 # One run for each branch and set of inputs: a run must not cancel a run
 # that measures something else. The daily run has no input.
 concurrency:
-  group: compare-${{ github.ref }}-${{ inputs.reference || 'daily' }}-${{ inputs.providers }}-${{ inputs.steps }}-${{ inputs.step_ms }}-${{ inputs.rows }}-${{ inputs.cost_minutes }}-${{ inputs.vitals }}-${{ inputs.cost_rounds }}-${{ inputs.cost_launches }}-${{ inputs.parity_launches }}
+  group: compare-${{ github.ref }}-${{ inputs.reference || 'daily' }}-${{ inputs.providers }}-${{ inputs.steps }}-${{ inputs.step_ms }}-${{ inputs.rows }}-${{ inputs.cost_minutes }}-${{ inputs.vitals }}-${{ inputs.cost_rounds }}-${{ inputs.cost_launches }}-${{ inputs.parity_launches }}-${{ inputs.endurance_min }}
   cancel-in-progress: true
 
 env:
@@ -72,6 +79,7 @@ env:
   ROUNDS: ${{ inputs.cost_rounds || '6' }}
   LAUNCHES: ${{ inputs.cost_launches || '5' }}
   COST_MINUTES: ${{ inputs.cost_minutes || '0' }}
+  ENDURANCE_MIN: ${{ inputs.endurance_min || '0' }}
   # Empty: run.sh chooses them from REFERENCE.
   PROVIDERS: ${{ inputs.providers }}
   COST_STEPS: ${{ inputs.steps || '12' }}
@@ -83,13 +91,14 @@ jobs:
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 240
-    strategy:
+    strategy: &strategy
       fail-fast: false
       matrix:
-        # On request: the chosen reference SDK, with and without replay.
+        # On request: the chosen reference SDK, with and without replay (a
+        # long walk: with replay only).
         # Each day: the first one with and without replay, and the second
         # one with replay. format() writes a brace as {{ or }}.
-        include: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('[{{"reference":"{0}","replay":"on"}},{{"reference":"{0}","replay":"off"}}]', inputs.reference) || '[{"reference":"reference","replay":"on"},{"reference":"reference","replay":"off"},{"reference":"sentry","replay":"on"}]') }}
+        include: ${{ fromJSON(github.event_name != 'workflow_dispatch' && '[{"reference":"reference","replay":"on"},{"reference":"reference","replay":"off"},{"reference":"sentry","replay":"on"}]' || format(inputs.endurance_min != '0' && '[{{"reference":"{0}","replay":"on"}}]' || '[{{"reference":"{0}","replay":"on"}},{{"reference":"{0}","replay":"off"}}]', inputs.reference)) }}
     env:
       REPLAY: ${{ matrix.replay }}
       REFERENCE: ${{ matrix.reference }}
@@ -119,6 +128,11 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      # series.mjs draws the long walk with a template (tool/package.json).
+      - &tools
+        if: env.ENDURANCE_MIN != '0'
+        run: npm ci
+        working-directory: tool
       - name: Compare on the emulator
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
@@ -141,13 +155,7 @@ jobs:
   ios:
     runs-on: macos-15
     timeout-minutes: 240
-    strategy:
-      fail-fast: false
-      matrix:
-        # On request: the chosen reference SDK, with and without replay.
-        # Each day: the first one with and without replay, and the second
-        # one with replay. format() writes a brace as {{ or }}.
-        include: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('[{{"reference":"{0}","replay":"on"}},{{"reference":"{0}","replay":"off"}}]', inputs.reference) || '[{"reference":"reference","replay":"on"},{"reference":"reference","replay":"off"},{"reference":"sentry","replay":"on"}]') }}
+    strategy: *strategy
     env:
       REPLAY: ${{ matrix.replay }}
       REFERENCE: ${{ matrix.reference }}
@@ -174,11 +182,13 @@ jobs:
       # Real taps in the simulator (tap_label in scripts/ci/device.sh):
       # simctl has no tap. parity.mjs fails when a tap was not made.
       - name: Install AXe
+        if: env.ENDURANCE_MIN == '0'
         env:
           HOMEBREW_NO_AUTO_UPDATE: '1'
         run: |
           brew install cameroncooke/axe/axe
           command -v axe
+      - *tools
       - name: Compare on the simulator
         run: bash scripts/compare/run.sh ios "$APP_PATH" "$RUNNER_TEMP/compare"
       - if: always()

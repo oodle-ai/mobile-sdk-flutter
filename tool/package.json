@@ -1,7 +1,7 @@
 {
   "name": "oodle-flutter-tools",
   "private": true,
-  "description": "Checks of the Flutter SDK that run on Node: the rrweb replay check.",
+  "description": "Checks of the Flutter SDK that run on Node: the rrweb replay check, and the charts of scripts/compare/series.mjs.",
   "type": "module",
   "engines": {
     "node": ">=22"
@@ -10,6 +10,7 @@
     "rrweb-check": "node rrweb-check.mjs ../build/rrweb"
   },
   "dependencies": {
+    "handlebars": "4.7.10",
     "jsdom": "31.0.1",
     "rrweb": "2.1.1",
     "rrweb-snapshot": "2.1.1"

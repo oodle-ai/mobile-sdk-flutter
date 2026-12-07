@@ -1,0 +1,32 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Performance over time</title>
+<style>
+  body { font: 14px system-ui; max-width: 760px; margin: 24px auto; color: #1a1a1a; }
+  svg text { font-size: 11px; fill: #555; }
+  figure { margin: 0 0 20px; break-inside: avoid; }
+  figcaption { font-weight: 600; }
+  span { margin-right: 14px; }
+  i { display: inline-block; width: 10px; height: 10px; margin-right: 5px; }
+</style>
+<h1>Performance over time</h1>
+<p>One launch for each setup, so small differences between lines can be noise.</p>
+{{#each sections}}
+<h2>{{name}}</h2>
+{{#each charts}}
+<figure>
+  <figcaption>{{title}}</figcaption>
+  <div>{{#each lines}}<span><i style="background: {{color}}"></i>{{name}}</span>{{/each}}</div>
+  <svg viewBox="0 0 {{@root.width}} {{@root.height}}" width="100%">
+    {{#each ticks}}
+    <line x1="{{@root.left}}" x2="{{@root.right}}" y1="{{y}}" y2="{{y}}" stroke="#e5e5e5"/>
+    <text x="{{@root.valueX}}" y="{{y}}" dy="4" text-anchor="end">{{value}}</text>
+    <text x="{{x}}" y="{{@root.timeY}}" text-anchor="{{anchor}}">{{minutes}} min</text>
+    {{/each}}
+    {{#each lines}}
+    <polyline fill="none" stroke="{{color}}" stroke-width="2" points="{{points}}"><title>{{name}}</title></polyline>
+    {{/each}}
+  </svg>
+</figure>
+{{/each}}
+{{/each}}
