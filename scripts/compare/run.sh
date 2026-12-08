@@ -24,7 +24,8 @@
 #   ENDURANCE_MIN (default 0) more than 0: in place of the two parts, one
 #   long walk for each of PROVIDERS, read each SERIES_S seconds (default
 #   10), and series.mjs draws CPU and memory over time. It is one launch
-#   each: it shows trends, not small differences.
+#   each: it shows trends, not small differences. replay-check.mjs fails
+#   the run when an SDK did not record replay to the end of its walk.
 set -euo pipefail
 PLATFORM="${1:?android|ios}"
 APP="${2:?apk or .app}"
@@ -117,6 +118,7 @@ if [ "$ENDURANCE_MIN" -gt 0 ]; then
   done
   stop_collector
   node "$HERE/series.mjs" --out "$OUT/endurance/series.html" "$OUT/endurance/series.ndjson"
+  node "$HERE/replay-check.mjs" "$OUT/endurance" || status=1
 elif [ "${SKIP_COST:-0}" != 1 ]; then
   start_collector "$OUT/cost"
   # ORDER matters only to a provider with both SDKs: each starts first in
