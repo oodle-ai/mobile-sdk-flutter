@@ -159,9 +159,10 @@ else
       main = int(ms) }
       END { printf "{\"main\":%s,\"ui\":%s}", (NR >= 2 ? main : "null"), ui }'
   }
-  # mem_kb [pid]: the resident memory of the process, in KB. The pid of
-  # the launch, so a process that started again is not measured.
-  mem_kb() { ps -o rss= -p "${1:-$(app_pid)}" 2> /dev/null | tr -d ' '; }
+  # mem_kb [pid]: the physical footprint of the process, in KB
+  # (mem-footprint.py). The pid of the launch, so a process that started
+  # again is not measured.
+  mem_kb() { python3 -I "$DEVICE_SH_DIR/mem-footprint.py" "${1:-$(app_pid)}" 2> /dev/null; }
   # The simulator renders on the host GPU: its frames are not measured.
   frames_reset() { :; }
   frames_json() { printf 'null'; }
