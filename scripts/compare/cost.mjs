@@ -24,16 +24,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { opt, outDir, readNdjson } from '../ci/collector-lib.mjs';
-import { groupBy, median, percentile, readLaunchTimes, readLaunches, readRequests, writeReport } from './lib.mjs';
+import { WITHOUT_OODLE, groupBy, median, percentile, readLaunchTimes, readLaunches, readRequests, recordersOf, writeReport } from './lib.mjs';
 
 const out = outDir();
 const platform = opt('platform', 'android');
 const times = readLaunchTimes(out);
 // The responsiveness that the app measured (VITALS=on, soak.sh).
 const vitals = new Map(readNdjson(path.join(out, 'vitals.ndjson')).map((v) => [v.name, v]));
-// The providers with both SDKs in one app, each with the provider that it
-// adds Oodle to.
-const WITHOUT_OODLE = { both: 'reference', 'both-sentry': 'sentry' };
 const launches = readLaunches(out).map((l) => ({ ...l, ...times.get(l.name), vitals: vitals.get(l.name) }));
 const requests = readRequests(out);
 
@@ -115,10 +112,9 @@ function roundsOf(provider, replay, group) {
     );
     // The SDKs of this provider that sent no replay in the round. Both
     // SDKs of a combined provider record, so each one is checked.
-    const sdks = provider === 'none' ? [] : provider in WITHOUT_OODLE ? ['oodle', WITHOUT_OODLE[provider]] : [provider];
     rounds.set(round, {
       ...values,
-      no_replay: sdks.filter((sdk) => !mine.some((r) => r.sdk === sdk && wireBytes(r).replay > 0)),
+      no_replay: recordersOf(provider).filter((sdk) => !mine.some((r) => r.sdk === sdk && wireBytes(r).replay > 0)),
       requests: (mine.length - spans.length) / n,
       events_kb: kb('events'),
       replay_kb: kb('replay'),

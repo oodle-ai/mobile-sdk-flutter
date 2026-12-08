@@ -372,6 +372,14 @@ export function take(args, name, fallback) {
   return i < 0 ? fallback : args.splice(i, 2)[1];
 }
 
+// The providers with both SDKs in one app, each with the provider that it
+// adds Oodle to.
+export const WITHOUT_OODLE = { both: 'reference', 'both-sentry': 'sentry' };
+
+/** The SDKs that record replay in an app of this provider, as requests.ndjson names them. */
+export const recordersOf = (provider) =>
+  provider === 'none' ? [] : provider in WITHOUT_OODLE ? ['oodle', WITHOUT_OODLE[provider]] : [provider];
+
 /** [provider, name, color] of each setup in the charts (report.mjs, series.mjs). */
 export const sdks = (args) => {
   const reference = take(args, 'reference-name', 'Reference SDK');
