@@ -57,6 +57,8 @@
 #             place of STEPS (default: off). It reads CPU and memory each
 #             SERIES_S seconds (default 10) into <collector dir>/series.ndjson.
 #             It has no taps and no last start to send what was saved.
+#   LIVE      1: the app sends to the real servers (scripts/ci/build-example.sh),
+#             so the last start only waits for the SDKs to send
 #   LAUNCHES_FILE  where each launch adds its line (default
 #             <collector dir>/launches.ndjson)
 #   SAMPLE_DIR  iOS: samples the app with macOS `sample` during each walk
@@ -143,6 +145,12 @@ measure() {
 series_sample() {
   local cpu threads mem
   measure
+  # The first sample with no CPU reading is named, so a process that ended
+  # in the middle of a long walk is in the log.
+  if [ -z "$cpu" ] && [ -z "${series_gone:-}" ]; then
+    series_gone=1
+    echo "$name: no reading of the app (pid ${pid:-none}) at $1 s: its process ended or is not found"
+  fi
   printf '{"platform":"%s","provider":"%s","replay":"%s","name":"%s","t_s":%d,"cpu_ms":%s,"threads":%s,"mem_kb":%s}\n' \
     "$PLATFORM" "$PROVIDER" "$REPLAY" "$name" "$1" "${cpu:-null}" "${threads:-null}" "${mem:-null}" >> "$OUT/series.ndjson"
 }
@@ -201,6 +209,17 @@ walks_done() {
 }
 
 echo "--- soak $PREFIX: $LAUNCHES launches of ${LAUNCH_SECONDS}s on $PLATFORM"
+# Android finds the tabs with uiautomator, which fails while the screen
+# moves, and the app's screens move all the time. So the positions are read
+# once, in a start of the app with nothing that moves. The tabs stay there.
+if [ "$TAPS" = on ] && [ "$PLATFORM" = android ] && [ ! -s "$TAP_POSITIONS" ]; then
+  kill_app
+  curl -fsS -X POST "$COLLECTOR/fixture/scenario" -d '{"name":"still","provider":"none","still":true}' > /dev/null
+  start_app
+  sleep 8
+  tap_label Home || echo "The tabs were not found: the taps of this run will be missed."
+  kill_app
+fi
 clear_app_data
 for i in $(seq 1 "$LAUNCHES"); do
   name="soak-$PREFIX-$i"
@@ -249,6 +268,7 @@ for i in $(seq 1 "$LAUNCHES"); do
     if [ "$end_at" -lt $((started + LAUNCH_SECONDS)) ]; then end_at=$((started + LAUNCH_SECONDS)); fi
     sleep_until "$end_at"
   else
+    series_gone=
     if [ -n "$WALK_MINUTES" ]; then
       at=$((SECONDS - started + SERIES_S))
       while [ "$at" -le "$LAUNCH_SECONDS" ]; do
@@ -299,11 +319,16 @@ if [ -z "$WALK_MINUTES" ]; then
   case "$PROVIDER" in
     sentry | both-sentry) sleep "${FLUSH_WAIT:-20}" ;;
   esac
-  for _ in $(seq 1 90); do
-    [ "$(walks_done)" -ge "$LAUNCHES" ] && break
-    sleep 1
-  done
-  echo "walks that reached the collector: $(walks_done) of $LAUNCHES"
+  if [ "${LIVE:-0}" = 1 ]; then
+    # The mock collector gets no upload, so it cannot tell when they are done.
+    [ "$PROVIDER" = none ] || sleep 45
+  else
+    for _ in $(seq 1 90); do
+      [ "$(walks_done)" -ge "$LAUNCHES" ] && break
+      sleep 1
+    done
+    echo "walks that reached the collector: $(walks_done) of $LAUNCHES"
+  fi
 fi
 kill_app
 curl -fsS -X POST "$COLLECTOR/fixture/scenario" -d '{"name":"none"}' > /dev/null

@@ -35,6 +35,10 @@ final TelemetryProvider telemetryProvider =
 /// gets every event type without taps that it cannot script.
 const bool autopilot = bool.fromEnvironment('FIXTURE_AUTOPILOT');
 
+/// True in a build whose SDKs send to their real servers (LIVE=1 in
+/// scripts/ci/build-example.sh), for the cost runs.
+const bool live = bool.fromEnvironment('FIXTURE_LIVE');
+
 /// The upload and log settings of both SDKs. `ci` (the default): small,
 /// frequent uploads and the Oodle debug log, so the CI checks find the data
 /// fast. `shipped`: the defaults of each SDK, as an app ships them. The
@@ -58,14 +62,11 @@ const String _apiDefine = String.fromEnvironment('API_URL');
 String get collectorUrl =>
     _collectorDefine.isNotEmpty ? _collectorDefine : 'http://$_host:4318';
 
-const String _controlDefine = String.fromEnvironment('FIXTURE_CONTROL_URL');
-
 /// The control channel of the scenarios (`/fixture/*` of the mock
-/// collector). It is the collector by default. Set it when the SDK sends
-/// to a real Oodle collector, so the scenarios still come from the local
+/// collector). It is the collector, but in a [live] build the SDK sends to
+/// a real Oodle collector, and the scenarios still come from the local
 /// mock collector.
-String get controlUrl =>
-    _controlDefine.isNotEmpty ? _controlDefine : collectorUrl;
+String get controlUrl => live ? 'http://$_host:4318' : collectorUrl;
 
 /// The stand-in app API of the mock collector (--api-port). Requests to
 /// it are app traffic: they get trace headers and become resource events.
@@ -92,9 +93,9 @@ class OodleSettings {
 
 const OodleSettings oodleConfig = OodleSettings();
 
-/// The real credentials of the replay probe
-/// (.github/workflows/reference-replay-probe.yml), or null. With them, the
-/// reference SDK sends to its own servers, with its debug log on.
+/// The real credentials of the reference SDK, or null: those of the replay
+/// probe (.github/workflows/reference-replay-probe.yml) and of a [live]
+/// build. With them, the reference SDK sends to its own servers.
 class ReferenceProbe {
   const ReferenceProbe(this.applicationId, this.clientToken, this.site);
   final String applicationId;
@@ -134,7 +135,7 @@ final ReferenceSettings referenceConfig = switch (referenceProbe) {
     p.clientToken,
     p.applicationId,
     p.site,
-    'replay-probe',
+    live ? 'perf' : 'replay-probe',
   ),
   null => const ReferenceSettings(
     'pub-fixture-placeholder-token',

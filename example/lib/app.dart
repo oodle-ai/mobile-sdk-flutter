@@ -3,7 +3,9 @@ import 'package:flutter/scheduler.dart';
 
 import 'autopilot.dart';
 import 'config.dart';
+import 'crash_case.dart';
 import 'scenario.dart';
+import 'screens/board.dart';
 import 'screens/comms.dart';
 import 'screens/home.dart';
 import 'screens/more.dart';
@@ -55,10 +57,14 @@ class _FieldworkAppState extends State<FieldworkApp> {
     // After the first frame: the first view started. That is the end of
     // the start time of a launch.
     SchedulerBinding.instance.addPostFrameCallback((_) {
-      reportReady(widget.scenario);
+      final crash = widget.scenario.crash;
+      // A crash case calls it just before its fault.
+      if (crash == null) reportReady(widget.scenario.name);
       // A scenario run replaces the autopilot, so that each run sends
       // only the events its checks look for.
-      if (widget.scenario.name != 'none') {
+      if (crash != null) {
+        _stopWalk = runCrashCase(widget.scenario.name, crash);
+      } else if (widget.scenario.name != 'none') {
         _stopWalk = runScenario(widget.scenario, _go);
       } else if (autopilot) {
         _stopWalk = runAutopilot(_go);
@@ -95,6 +101,7 @@ class _FieldworkAppState extends State<FieldworkApp> {
               status: widget.status,
               go: _go,
               rows: widget.scenario.rows,
+              still: widget.scenario.still,
             ),
           );
         },
@@ -138,12 +145,14 @@ class _TabPage extends StatelessWidget {
     required this.status,
     required this.go,
     required this.rows,
+    required this.still,
   });
 
   final String tab;
   final ValueNotifier<String> status;
   final GoTo go;
   final int rows;
+  final bool still;
 
   Widget _screen() => switch (tab) {
     'Orders' => const OrdersScreen(),
@@ -176,7 +185,10 @@ class _TabPage extends StatelessWidget {
                 ),
               ),
             ),
-            Expanded(child: _screen()),
+            // Two thirds of the height, so the middle of the screen, which
+            // CI taps, is on the button of the Home screen.
+            Expanded(flex: 2, child: _screen()),
+            if (!still) const Expanded(child: Board()),
             // Each tab is a new route, so a screen change builds all of it.
             if (rows > 0) Expanded(child: Rows(count: rows)),
             _TabBar(current: tab, go: go),

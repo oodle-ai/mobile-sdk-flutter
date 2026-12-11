@@ -94,6 +94,11 @@ const NETWORK = ['requests', 'events_kb', 'replay_kb', 'span_requests', 'spans_k
 const MEDIAN_OF_LAUNCHES = new Set(['dart_to_ready_ms', 'ready_ms', 'dart_start_ms', 'first_frame_ms']);
 const numbers = (values) => values.filter((x) => typeof x === 'number' && Number.isFinite(x));
 
+// With LIVE=1 the SDKs send to their own servers: the collector sees no
+// upload, so requests, bytes and lag are not measured.
+const live = process.env.LIVE === '1';
+const NOT_MEASURED = { no_replay: [], requests: null, events_kb: null, replay_kb: null, span_requests: null, spans_kb: null, lags: [] };
+
 /** The values of each round of one provider and replay setting. */
 function roundsOf(provider, replay, group) {
   const rounds = new Map();
@@ -112,8 +117,7 @@ function roundsOf(provider, replay, group) {
     );
     // The SDKs of this provider that sent no replay in the round. Both
     // SDKs of a combined provider record, so each one is checked.
-    rounds.set(round, {
-      ...values,
+    const network = {
       no_replay: recordersOf(provider).filter((sdk) => !mine.some((r) => r.sdk === sdk && wireBytes(r).replay > 0)),
       requests: (mine.length - spans.length) / n,
       events_kb: kb('events'),
@@ -121,7 +125,8 @@ function roundsOf(provider, replay, group) {
       span_requests: spans.length / n,
       spans_kb: kb('spans'),
       lags: mine.flatMap((r) => r.lags_ms ?? []),
-    });
+    };
+    rounds.set(round, { ...values, ...(live ? NOT_MEASURED : network) });
   }
   return rounds;
 }
@@ -287,7 +292,7 @@ for (const both of rows.filter((r) => r.provider in WITHOUT_OODLE)) {
   for (const [title, field, digits] of SIDE_BY_SIDE) {
     if (columns.every((r) => num(r?.[field], digits) === '–')) continue;
     // With no SDK there are no uploads.
-    const value = (r) => (r?.provider === 'none' && NETWORK.includes(field) ? num(0, digits) : num(r?.[field], digits));
+    const value = (r) => (!live && r?.provider === 'none' && NETWORK.includes(field) ? num(0, digits) : num(r?.[field], digits));
     lines.push(`| ${title} | ${columns.map(value).join(' | ')} |`);
   }
 }
@@ -363,6 +368,7 @@ lines.push(
     ? 'The simulator runs on the host CPU and GPU: compare the SDKs with each other, not with a phone. It gives no frames. Flutter builds only debug apps for the simulator, so the Dart code runs in JIT mode: the CPU and start times are higher than in a release app. The UI thread is the thread that the engine names io.flutter.1.ui (thread-cpu.py).'
     : 'The CI emulator renders in software: janky frames and first frame are rough. Measure them on a real device before quoting them.',
 );
+if (live) lines.push('', '**Live servers**: the SDKs sent to their own servers, so requests, bytes and lag are not measured.');
 if (!rows.length) lines.push('', 'No launches found.');
 fs.writeFileSync(path.join(out, 'cost.json'), JSON.stringify({ platform, settings, rows, added, frames_reset: framesReset }, null, 2));
 writeReport(out, 'cost.md', lines.join('\n') + '\n');
