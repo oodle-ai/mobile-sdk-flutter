@@ -18,14 +18,14 @@
     "kind": "dart",
     "sdk": "oodle",
     "after": "sentry",
-    "reason": "The second reference SDK adds an error listener to the main isolate. When Oodle is not the first SDK to start, the app runs in the root zone (another SDK made the Flutter binding), and a throw from a timer there goes to that listener and not to PlatformDispatcher.onError. The Oodle SDK adds no listener to the main isolate. The reference SDK loses the same report. Seen on iOS; this is Dart behaviour, so it should be the same on Android."
+    "reason": "The second reference SDK adds an error listener to the main isolate. When Oodle is not the first SDK to start, the app runs in the root zone (another SDK made the Flutter binding), and a throw from a timer there goes to that listener and not to PlatformDispatcher.onError. The Oodle SDK adds no listener to the main isolate. The reference SDK loses the same report."
   },
   {
     "platform": "android",
     "kind": "dart",
     "sdk": "oodle",
     "after": "reference",
-    "reason": "The second reference SDK adds an error listener to the main isolate. When Oodle is not the first SDK to start, the app runs in the root zone (another SDK made the Flutter binding), and a throw from a timer there goes to that listener and not to PlatformDispatcher.onError. The Oodle SDK adds no listener to the main isolate. The reference SDK loses the same report. Seen on iOS; this is Dart behaviour, so it should be the same on Android."
+    "reason": "The second reference SDK adds an error listener to the main isolate. When Oodle is not the first SDK to start, the app runs in the root zone (another SDK made the Flutter binding), and a throw from a timer there goes to that listener and not to PlatformDispatcher.onError. The Oodle SDK adds no listener to the main isolate. The reference SDK loses the same report."
   },
   {
     "platform": "ios",
