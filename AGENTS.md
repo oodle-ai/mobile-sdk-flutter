@@ -148,6 +148,15 @@ the iOS background task. Do not move logic to native code.
   Package Manager (`Package.swift`). Keep their sources and platform
   versions the same.
 
+## A hang that ends the app is a crash
+
+iOS gives no record of why it ended an app, so the hang watchdog writes
+`crash-hang.json` once the main thread is blocked past the threshold, and
+the block that it sent to the main thread removes it when it runs. A file
+that is still there at the next start is a fatal hang. There is none in
+the background or under a debugger. A crash file of the same run wins
+over it (`consumeUnsafeWithDirectory`).
+
 ## Sessions, views, taps and replay
 
 - A session ends after 15 minutes without user activity (a tap or other

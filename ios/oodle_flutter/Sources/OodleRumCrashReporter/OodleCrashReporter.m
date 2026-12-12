@@ -19,6 +19,8 @@
 
 static NSString *const kExceptionFile = @"crash-exception.json";
 static NSString *const kSignalFile = @"crash-signal.txt";
+/// Written by the hang watchdog while the main thread is blocked.
+static NSString *const kHangFile = @"crash-hang.json";
 
 static const int kSignals[] = {SIGABRT, SIGBUS, SIGFPE, SIGILL, SIGSEGV, SIGTRAP, SIGSYS};
 static const int kSignalCount = sizeof(kSignals) / sizeof(kSignals[0]);
@@ -431,6 +433,14 @@ static NSString *SignalName(int sig)
       result = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
     }
   }
+  // A crash while the main thread was blocked is the reason that the app
+  // ended, so the hang counts only when there is no crash.
+  NSString *hangPath = [directory stringByAppendingPathComponent:kHangFile];
+  if (result == nil) {
+    NSString *hang = [NSString stringWithContentsOfFile:hangPath encoding:NSUTF8StringEncoding error:nil];
+    if (hang.length > 0) result = hang;
+  }
+  [fm removeItemAtPath:hangPath error:nil];
   [fm removeItemAtPath:exceptionPath error:nil];
   [fm removeItemAtPath:signalPath error:nil];
   return result;
