@@ -71,8 +71,8 @@ fi
 # build <flutter build arguments>
 build() {
   if [ "${LIVE:-0}" != 1 ]; then
-    flutter build "$@" "${DEFINES[@]}"
-  elif ! flutter build "$@" "${DEFINES[@]}" > /dev/null 2>&1; then
+    retry_transient flutter build "$@" "${DEFINES[@]}"
+  elif ! RETRY_QUIET=1 retry_transient flutter build "$@" "${DEFINES[@]}"; then
     echo "The live build failed. Its log is not printed; run the same build without LIVE to see the error." >&2
     exit 1
   fi

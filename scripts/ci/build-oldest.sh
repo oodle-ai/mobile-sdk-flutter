@@ -17,4 +17,5 @@ flutter pub add "oodle_flutter:{\"path\":\"$REPO\"}"
 cp "$REPO/scripts/ci/oldest-app/main.dart" lib/main.dart
 # The test of the template uses the app class that main.dart replaces.
 rm -rf test
-flutter build apk --debug --target-platform android-x64
+# A build that fails on a download runs again (retry.sh).
+"$REPO/scripts/ci/retry.sh" --transient flutter build apk --debug --target-platform android-x64

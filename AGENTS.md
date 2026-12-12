@@ -274,7 +274,9 @@ dart format --output=none --set-exit-if-changed . && flutter analyze && flutter 
   the credentials. A live build and its logs hold them too: this repo is
   public, so the job prints no build log and uploads only the measures.
 - A step that downloads dependencies runs through `scripts/ci/retry.sh`.
-  Do not retry a build or a check.
+  A build runs again only through
+  `retry.sh --transient`, and only when its log shows a failed download (a
+  429 or 5xx answer, a timeout). Do not retry a check.
 
 ## Release
 
