@@ -26,19 +26,5 @@
     "sdk": "oodle",
     "after": "reference",
     "reason": "The second reference SDK adds an error listener to the main isolate. When Oodle is not the first SDK to start, the app runs in the root zone (another SDK made the Flutter binding), and a throw from a timer there goes to that listener and not to PlatformDispatcher.onError. The Oodle SDK adds no listener to the main isolate. The reference SDK loses the same report."
-  },
-  {
-    "platform": "ios",
-    "kind": "segv",
-    "sdk": "oodle",
-    "after": "sentry",
-    "reason": "The second reference SDK takes a bad memory access as a Mach exception, before any signal. It then puts back the signal handlers that it found when it started, so a handler that was installed after it does not run."
-  },
-  {
-    "platform": "ios",
-    "kind": "trap",
-    "sdk": "oodle",
-    "after": "sentry",
-    "reason": "The second reference SDK takes a trap as a Mach exception, before any signal. It then puts back the signal handlers that it found when it started, so a handler that was installed after it does not run."
   }
 ]
