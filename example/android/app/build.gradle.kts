@@ -27,6 +27,13 @@ android {
         versionName = flutter.versionName
     }
 
+    // The fixture's own native fault (src/main/cpp), for the crash cases.
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+        }
+    }
+
     buildTypes {
         release {
             // The fixture is not published: the debug keys let CI install

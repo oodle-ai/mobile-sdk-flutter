@@ -13,14 +13,23 @@ name: Compare with the reference SDK
 #   parity  both SDKs on the same launches; where their data differs,
 #           one of them is wrong. A difference fails the job, unless
 #           scripts/compare/parity-allowlist.json explains it.
-#   cost    no SDK, Oodle and the reference SDK in turn on the same walks: CPU,
-#           memory, start time, frames, bytes and requests of each.
+#   cost    no SDK, the reference SDK, and Oodle added next to it, in turn on
+#           the same walks: CPU, memory, start time, frames, bytes and
+#           requests of each.
+# The crash-reporters jobs run the example with Oodle and both reference
+# SDKs (scripts/compare/crash-reporters.sh): crashes and blocks of the main
+# thread, with the SDKs started in each order.
+# With `live`, Oodle and the first reference SDK send to their real
+# servers, with replay on, for cost or a long walk only. It needs the secrets OODLE_PERF_INSTANCE_ID,
+# OODLE_PERF_RUM_KEY, OODLE_PERF_ENDPOINT and REFERENCE_PROBE_*. The build
+# and the device logs hold credentials, so only the measures are uploaded.
 # Each job writes its reports to the job summary and keeps the collector
 # data as an artifact. It takes longer than CI, so it runs each day and
 # on request, not on each pull request.
 on:
   schedule:
-    - cron: '0 3 * * *'
+    # 00:30 UTC is 06:00 IST.
+    - cron: '30 0 * * *'
   workflow_dispatch:
     inputs:
       reference:
@@ -32,7 +41,7 @@ on:
         description: Launches with both SDKs, for parity
         default: '20'
       cost_rounds:
-        description: Rounds of no SDK, Oodle and the reference SDK, for cost (a multiple of 3, so each SDK runs first as often)
+        description: Rounds of the cost providers, for cost (a multiple of their count, so each runs first as often)
         default: '6'
       cost_minutes:
         description: 'Minimum minutes of launches for each SDK, for cost (0: use cost_rounds)'
@@ -48,7 +57,7 @@ on:
         description: Launches for each SDK in a round
         default: '5'
       providers:
-        description: 'SDKs that the cost runs compare, for example "none sentry both-sentry" (empty: none, oodle and the reference SDK)'
+        description: 'What the cost runs compare, for example "none oodle reference" (empty: none, the reference SDK, and Oodle added next to it)'
         default: ''
       steps:
         description: Steps of each walk
@@ -60,10 +69,20 @@ on:
         description: Extra list rows on each screen (heavy screens)
         default: '0'
       vitals:
-        description: Measure the app's responsiveness
+        description: Measure the app's responsiveness in the cost runs. The measure adds CPU time of its own to each setup
+        type: choice
+        options: ['on', 'off']
+        default: 'on'
+      live:
+        description: 'on: Oodle and the first reference SDK send to their real servers, with replay on; cost or a long walk only (the reference input is not used)'
         type: choice
         options: ['off', 'on']
         default: 'off'
+      jobs:
+        description: 'all (as the daily run), measure (only cost or a long walk, with replay on) or crash (only the crash cases of three SDKs)'
+        type: choice
+        options: [all, measure, crash]
+        default: all
 
 permissions:
   contents: read
@@ -71,7 +90,7 @@ permissions:
 # One run for each branch and set of inputs: a run must not cancel a run
 # that measures something else. The daily run has no input.
 concurrency:
-  group: compare-${{ github.ref }}-${{ inputs.reference || 'daily' }}-${{ inputs.providers }}-${{ inputs.steps }}-${{ inputs.step_ms }}-${{ inputs.rows }}-${{ inputs.cost_minutes }}-${{ inputs.vitals }}-${{ inputs.cost_rounds }}-${{ inputs.cost_launches }}-${{ inputs.parity_launches }}-${{ inputs.endurance_min }}
+  group: compare-${{ github.ref }}-${{ inputs.reference || 'daily' }}-${{ inputs.providers }}-${{ inputs.steps }}-${{ inputs.step_ms }}-${{ inputs.rows }}-${{ inputs.cost_minutes }}-${{ inputs.vitals }}-${{ inputs.cost_rounds }}-${{ inputs.cost_launches }}-${{ inputs.parity_launches }}-${{ inputs.endurance_min }}-${{ inputs.live }}-${{ inputs.jobs }}
   cancel-in-progress: true
 
 env:
@@ -85,45 +104,64 @@ env:
   COST_STEPS: ${{ inputs.steps || '12' }}
   COST_STEP_MS: ${{ inputs.step_ms || '800' }}
   COST_ROWS: ${{ inputs.rows || '0' }}
-  COST_VITALS: ${{ inputs.vitals || 'off' }}
+  # A scheduled run has no inputs, so the default is here too.
+  COST_VITALS: ${{ inputs.vitals || 'on' }}
+  LIVE: ${{ inputs.live == 'on' && '1' || '0' }}
+  SKIP_PARITY: ${{ inputs.jobs == 'measure' && '1' || '0' }}
 
 jobs:
   android:
+    if: inputs.jobs != 'crash'
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 300
     strategy: &strategy
       fail-fast: false
       matrix:
         # On request: the chosen reference SDK, with and without replay (a
-        # long walk: with replay only).
+        # long walk and `measure`: with replay only; `live`: the first one,
+        # with replay).
         # Each day: the first one with and without replay, and the second
         # one with replay. format() writes a brace as {{ or }}.
-        include: ${{ fromJSON(github.event_name != 'workflow_dispatch' && '[{"reference":"reference","replay":"on"},{"reference":"reference","replay":"off"},{"reference":"sentry","replay":"on"}]' || format(inputs.endurance_min != '0' && '[{{"reference":"{0}","replay":"on"}}]' || '[{{"reference":"{0}","replay":"on"}},{{"reference":"{0}","replay":"off"}}]', inputs.reference)) }}
+        include: ${{ fromJSON(github.event_name != 'workflow_dispatch' && '[{"reference":"reference","replay":"on"},{"reference":"reference","replay":"off"},{"reference":"sentry","replay":"on"}]' || inputs.live == 'on' && '[{"reference":"reference","replay":"on"}]' || format((inputs.endurance_min != '0' || inputs.jobs == 'measure') && '[{{"reference":"{0}","replay":"on"}}]' || '[{{"reference":"{0}","replay":"on"}},{{"reference":"{0}","replay":"off"}}]', inputs.reference)) }}
     env:
       REPLAY: ${{ matrix.replay }}
       REFERENCE: ${{ matrix.reference }}
+      PLATFORM: android
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+      - &flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           channel: stable
           cache: true
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - &node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      - &java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: zulu
           java-version: 17
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - &gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
       - name: Build release APK
         run: scripts/ci/build-example.sh android both
+        env: &live-credentials
+          OODLE_PERF_INSTANCE_ID: ${{ inputs.live == 'on' && secrets.OODLE_PERF_INSTANCE_ID || '' }}
+          OODLE_PERF_RUM_KEY: ${{ inputs.live == 'on' && secrets.OODLE_PERF_RUM_KEY || '' }}
+          OODLE_PERF_ENDPOINT: ${{ inputs.live == 'on' && secrets.OODLE_PERF_ENDPOINT || '' }}
+          REFERENCE_PROBE_APPLICATION_ID: ${{ inputs.live == 'on' && secrets.REFERENCE_PROBE_APPLICATION_ID || '' }}
+          REFERENCE_PROBE_CLIENT_TOKEN: ${{ inputs.live == 'on' && secrets.REFERENCE_PROBE_CLIENT_TOKEN || '' }}
+          REFERENCE_PROBE_SITE: ${{ inputs.live == 'on' && (vars.REFERENCE_PROBE_SITE || secrets.REFERENCE_PROBE_SITE) || '' }}
       # As in ci.yml: the build fills most of the disk.
-      - name: Free disk space
+      - &free-disk
+        name: Free disk space
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost
           rm -rf example/build/app/intermediates example/android/build ~/.gradle/caches/build-cache-*
-      - name: Enable KVM
+      - &kvm
+        name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
@@ -131,7 +169,7 @@ jobs:
       # series.mjs draws the long walk with a template (tool/package.json).
       - &tools
         if: env.ENDURANCE_MIN != '0'
-        run: npm ci
+        run: '"$GITHUB_WORKSPACE/scripts/ci/retry.sh" npm ci'
         working-directory: tool
       - name: Compare on the emulator
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
@@ -146,33 +184,57 @@ jobs:
           emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
           script: bash scripts/compare/run.sh android "${{ env.APP_PATH }}" "${{ runner.temp }}/compare"
-      - if: always()
+      # Did the reference SDK record replay? Its servers say, from the check
+      # launch of run.sh, which has a name of its own.
+      - &check-servers
+        name: Check what the reference servers stored
+        if: inputs.live == 'on'
+        env:
+          REFERENCE_PROBE_API_HOST: ${{ secrets.REFERENCE_PROBE_API_HOST }}
+          REFERENCE_PROBE_API_KEY: ${{ secrets.REFERENCE_PROBE_API_KEY }}
+          REFERENCE_PROBE_APP_KEY: ${{ secrets.REFERENCE_PROBE_APP_KEY }}
+        run: node scripts/ci/reference-replay-check.mjs --launch "soak-both-on-rcheck-$PLATFORM-$GITHUB_RUN_ID-1" --out "$RUNNER_TEMP/compare/check"
+      - if: always() && inputs.live != 'on'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: compare-android-${{ matrix.reference }}-replay-${{ matrix.replay }}
           path: ${{ runner.temp }}/compare
+      # A live build and its device log hold credentials: keep only the
+      # measures.
+      - if: always() && inputs.live == 'on'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: compare-android-live
+          path: &live-measures |
+            ${{ runner.temp }}/compare/cost/cost.json
+            ${{ runner.temp }}/compare/cost/cost.md
+            ${{ runner.temp }}/compare/cost/launches.ndjson
+            ${{ runner.temp }}/compare/cost/vitals.ndjson
+            ${{ runner.temp }}/compare/endurance/series.ndjson
+            ${{ runner.temp }}/compare/endurance/series.html
+            ${{ runner.temp }}/compare/check/server-check.md
+          retention-days: 1
 
   ios:
+    if: inputs.jobs != 'crash'
     runs-on: macos-15
-    timeout-minutes: 240
+    timeout-minutes: 300
     strategy: *strategy
     env:
       REPLAY: ${{ matrix.replay }}
       REFERENCE: ${{ matrix.reference }}
+      PLATFORM: ios
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
-        with:
-          channel: stable
-          cache: true
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
+      - *flutter
+      - *node
       # Flutter builds only debug apps for the simulator, so the Dart code
       # runs in JIT mode: cost.md says so next to the iOS numbers.
       - name: Build for the simulator
         run: scripts/ci/build-example.sh ios both
-      - name: Boot a simulator
+        env: *live-credentials
+      - &boot-simulator
+        name: Boot a simulator
         run: |
           DEVICE=$(xcrun simctl list devices available -j |
             python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for r in d.values() for x in r if x['name'].startswith('iPhone')))")
@@ -186,13 +248,77 @@ jobs:
         env:
           HOMEBREW_NO_AUTO_UPDATE: '1'
         run: |
-          brew install cameroncooke/axe/axe
+          scripts/ci/retry.sh brew install cameroncooke/axe/axe
           command -v axe
       - *tools
       - name: Compare on the simulator
         run: bash scripts/compare/run.sh ios "$APP_PATH" "$RUNNER_TEMP/compare"
-      - if: always()
+      - *check-servers
+      - if: always() && inputs.live != 'on'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: compare-ios-${{ matrix.reference }}-replay-${{ matrix.replay }}
           path: ${{ runner.temp }}/compare
+      - if: always() && inputs.live == 'on'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: compare-ios-live
+          path: *live-measures
+          retention-days: 1
+
+  crash-reporters-android:
+    if: inputs.jobs == 'crash' || (inputs.jobs != 'measure' && inputs.live != 'on')
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - *flutter
+      - *node
+      - *java
+      - *gradle
+      - name: Build release APK
+        run: scripts/ci/build-example.sh android both
+      # As in ci.yml: the build fills most of the disk.
+      - *free-disk
+      - *kvm
+      - name: Run the crash cases on the emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 31
+          arch: x86_64
+          target: google_apis
+          cores: 4
+          ram-size: 4096M
+          disk-size: 4096M
+          disable-animations: true
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          script: bash scripts/compare/crash-reporters.sh android "${{ env.APP_PATH }}" "${{ runner.temp }}/crash-reporters"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: crash-reporters-android
+          path: ${{ runner.temp }}/crash-reporters
+
+  crash-reporters-ios:
+    if: inputs.jobs == 'crash' || (inputs.jobs != 'measure' && inputs.live != 'on')
+    runs-on: macos-15
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - *flutter
+      - *node
+      - name: Build for the simulator
+        run: scripts/ci/build-example.sh ios both
+      - *boot-simulator
+      - name: Run the crash cases on the simulator
+        env:
+          # The second reference SDK can take long to send a native crash
+          # after the restart of the large app.
+          AFTER_SECONDS: '60'
+        run: bash scripts/compare/crash-reporters.sh ios "$APP_PATH" "$RUNNER_TEMP/crash-reporters"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: crash-reporters-ios
+          path: ${{ runner.temp }}/crash-reporters

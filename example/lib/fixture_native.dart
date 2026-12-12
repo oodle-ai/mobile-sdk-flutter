@@ -15,3 +15,14 @@ const String nativeCrashMessage = 'Fixture native crash';
 Future<void> crashNatively() async {
   await _channel.invokeMethod<void>('crash', {'message': nativeCrashMessage});
 }
+
+/// Makes a real fault in the app's native code: `segv`, or `trap` (iOS).
+/// A signal from outside does not go the way of a bad memory access on
+/// iOS, where a Mach exception comes first.
+Future<void> faultNatively(String kind) =>
+    _channel.invokeMethod<void>('fault', {'kind': kind});
+
+/// Blocks the main thread for [ms], from native code (Android). Dart runs
+/// on that thread too.
+Future<void> blockNatively(int ms) =>
+    _channel.invokeMethod<void>('block', {'ms': ms});

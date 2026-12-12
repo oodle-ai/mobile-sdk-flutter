@@ -241,6 +241,26 @@ dart format --output=none --set-exit-if-changed . && flutter analyze && flutter 
   `soak.sh` made its taps. A tap at a fixed time could come while the
   walk changed the screen; then no widget handled it, and `taps` failed
   with no SDK at fault.
+- The example app is as large as a real app: each tab screen also holds a
+  board with thousands of records that change, pictures, animations and a
+  deep widget tree (`example/lib/screens/board.dart`). A scenario with
+  `still` leaves the board out: Android reads the tab positions for the
+  taps of CI only from a screen with no motion. Keep the middle of the
+  screen on the "Start shift" button; the smoke run taps there.
+- The crash-reporters jobs of `compare.yml`
+  (`scripts/compare/crash-reporters.sh`) make real faults with Oodle and
+  both reference SDKs started in each order. A report that the others
+  get without Oodle, and lose with it, is Oodle's fault.
+  `crash-reporters-allowlist.json` explains each known failure. iOS has
+  no block cases: the simulator takes debug builds only, and the Oodle
+  watchdog does not run in them.
+- The cost runs compare no SDK, the reference SDK, and Oodle added next
+  to it. With `live` (`LIVE=1`), Oodle and the reference SDK send to their
+  real servers; the secrets `OODLE_PERF_*` and `REFERENCE_PROBE_*` hold
+  the credentials. A live build and its logs hold them too: this repo is
+  public, so the job prints no build log and uploads only the measures.
+- A step that downloads dependencies runs through `scripts/ci/retry.sh`.
+  Do not retry a build or a check.
 
 ## Release
 

@@ -8,7 +8,8 @@
 #      and each HTTP client of the app (package:http and a dart:io
 #      HttpClient), then parity.mjs. Its result is the result of this
 #      script.
-#   2. cost: cost.sh (no SDK, Oodle, the reference SDK in turn), then cost.mjs.
+#   2. cost: cost.sh (no SDK, the reference SDK, and Oodle added next to it,
+#      in turn), then cost.mjs.
 # Each part has its own mock collector and output folder, so the data of
 # one does not mix with the other. The example must be built with this
 # branch (scripts/ci/build-example.sh), as CI builds it.
@@ -26,6 +27,10 @@
 #   10), and series.mjs draws CPU and memory over time. It is one launch
 #   each: it shows trends, not small differences. replay-check.mjs fails
 #   the run when an SDK did not record replay to the end of its walk.
+#   LIVE=1: the app sends to the real servers (scripts/ci/build-example.sh).
+#   It skips parity: the mock collector gets no data to compare.
+#   After the cost or endurance part, one more launch with both SDKs has a
+#   name of its own, for the check of what the reference servers stored.
 set -euo pipefail
 PLATFORM="${1:?android|ios}"
 APP="${2:?apk or .app}"
@@ -37,7 +42,9 @@ case "$REFERENCE" in
   sentry) BOTH=both-sentry ;;
   *) echo "REFERENCE must be reference or sentry, not $REFERENCE" >&2; exit 2 ;;
 esac
-export PROVIDERS="${PROVIDERS:-none oodle $REFERENCE}"
+# The cost part measures what Oodle adds to an app that has the reference
+# SDK. `oodle` as a provider measures Oodle alone.
+export PROVIDERS="${PROVIDERS:-none $REFERENCE $BOTH}"
 PARITY_LAUNCHES="${PARITY_LAUNCHES:-20}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
@@ -53,6 +60,7 @@ read -r -a providers <<< "$PROVIDERS"
 check_providers "${providers[@]}"
 check_load "$COST_STEPS" "$COST_STEP_MS" "$COST_ROWS"
 ENDURANCE_MIN="${ENDURANCE_MIN:-0}"
+if [ "${LIVE:-0}" = 1 ]; then SKIP_PARITY=1; fi
 if [ "$ENDURANCE_MIN" -gt 0 ]; then
   SKIP_PARITY=1
   # series.mjs needs it after the long walks: stop now without it.
@@ -72,27 +80,6 @@ else
   xcrun simctl install "$SIM" "$APP"
   trap 'stop_collector' EXIT
 fi
-
-COLLECTOR_PID=
-start_collector() {
-  mkdir -p "$1"
-  node "$REPO/tool/mock-collector.mjs" --api-port 4319 --out "$1" > "$1/collector.log" 2>&1 &
-  COLLECTOR_PID=$!
-  for _ in $(seq 1 30); do
-    curl -fsS http://localhost:4318/fixture/scenario > /dev/null 2>&1 && return 0
-    sleep 1
-  done
-  echo "The mock collector did not start:"
-  cat "$1/collector.log"
-  return 1
-}
-stop_collector() {
-  if [ -n "$COLLECTOR_PID" ]; then
-    kill "$COLLECTOR_PID" 2> /dev/null || true
-    wait "$COLLECTOR_PID" 2> /dev/null || true
-    COLLECTOR_PID=
-  fi
-}
 
 # The first start after an install is slow on a cold emulator, and the app
 # reads its scenario with a short timeout: the first soak launch then ran
@@ -118,7 +105,10 @@ if [ "$ENDURANCE_MIN" -gt 0 ]; then
   done
   stop_collector
   node "$HERE/series.mjs" --out "$OUT/endurance/series.html" "$OUT/endurance/series.ndjson"
-  node "$HERE/replay-check.mjs" "$OUT/endurance" || status=1
+  # With LIVE=1 the collector sees no replay upload.
+  if [ "${LIVE:-0}" != 1 ]; then
+    node "$HERE/replay-check.mjs" "$OUT/endurance" || status=1
+  fi
 elif [ "${SKIP_COST:-0}" != 1 ]; then
   start_collector "$OUT/cost"
   # ORDER matters only to a provider with both SDKs: each starts first in
@@ -126,6 +116,12 @@ elif [ "${SKIP_COST:-0}" != 1 ]; then
   STEPS="$COST_STEPS" STEP_MS="$COST_STEP_MS" ROWS="$COST_ROWS" \
     VITALS="$COST_VITALS" MINUTES="$COST_MINUTES" ORDER="${ORDER:-alternate}" \
     bash "$HERE/cost.sh" "$PLATFORM" "$OUT/cost"
+  stop_collector
+fi
+if [ "${LIVE:-0}" = 1 ]; then
+  start_collector "$OUT/check"
+  PROVIDER="$BOTH" ROUND="check-$PLATFORM-${GITHUB_RUN_ID:-local}" LAUNCHES=1 TAPS=off SDK_SETTINGS=shipped \
+    bash "$HERE/soak.sh" "$PLATFORM" "$OUT/check"
   stop_collector
 fi
 exit "$status"

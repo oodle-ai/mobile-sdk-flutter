@@ -71,8 +71,8 @@ else
 fi
 
 clear_app_data
-# The first start after an install can take longer than the 2 s that the
-# app waits for its scenario; it then runs no scenario and sends no
+# The first start after an install can take longer than the app waits for
+# its scenario; it then runs no scenario and sends no
 # "scenario:" action. A warm-up start with no SDK takes that time.
 scenario "warmup-${PROBE_NAME:-probe-local}" none
 launch 0

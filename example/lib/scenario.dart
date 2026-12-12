@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'autopilot.dart';
 import 'config.dart';
+import 'crash_case.dart';
 import 'fixture_native.dart';
 import 'model.dart';
 import 'network.dart';
@@ -26,6 +27,8 @@ class Scenario {
     this.settings = SdkSettings.ci,
     this.client = AppClient.http,
     this.tapWindow = false,
+    this.still = false,
+    this.crash,
   });
 
   final String name;
@@ -71,6 +74,13 @@ class Scenario {
   /// taps (`taps`: true; lib/soak.dart, scripts/compare/soak.sh).
   final bool tapWindow;
 
+  /// True shows nothing that moves, so CI can read where the tabs are
+  /// (scripts/compare/soak.sh).
+  final bool still;
+
+  /// Set for a case of scripts/compare/crash-reporters.sh (`crash`).
+  final CrashCase? crash;
+
   String get order => referenceFirst ? 'reference-first' : 'oodle-first';
 }
 
@@ -90,6 +100,27 @@ const String garbageScenario = 'collector-garbage';
 int _int(Object? value, int fallback) =>
     value is int && value > 0 ? value : fallback;
 
+CrashCase? _crashCase(Object? body) {
+  if (body is! Map<String, Object?>) return null;
+  final order = body['order'];
+  final kind = body['kind'];
+  if (order is! List || kind is! String) return null;
+  return CrashCase(
+    order: [
+      for (final name in order) ?providerNamed(name is String ? name : null),
+    ],
+    kind: kind,
+    ms: _int(body['ms'], 0),
+    gap: Duration(milliseconds: body['gap'] == 0 ? 0 : 1500),
+  );
+}
+
+/// How long the app waits for its scenario. A CI simulator can stall for
+/// some seconds at a start. With 2 s, a launch can run with no scenario,
+/// and the checks then find no walk for it. With no collector, the request
+/// fails at once, so the app does not wait this long.
+const Duration _scenarioTimeout = Duration(seconds: 10);
+
 /// Reads what CI wants this start of the app to do, from the mock
 /// collector (scripts/ci/scenarios.sh sets it). When the collector does
 /// not answer, the app starts as usual.
@@ -97,7 +128,7 @@ Future<Scenario> fetchScenario() async {
   try {
     final text = await collectorGet(
       '$controlUrl/fixture/scenario',
-      timeout: const Duration(seconds: 2),
+      timeout: _scenarioTimeout,
     );
     final body = jsonDecode(text);
     if (body is! Map<String, Object?>) return noScenario;
@@ -118,6 +149,8 @@ Future<Scenario> fetchScenario() async {
           : SdkSettings.ci,
       client: body['fetch'] == 'io' ? AppClient.io : AppClient.http,
       tapWindow: body['taps'] == true,
+      still: body['still'] == true,
+      crash: _crashCase(body['crash']),
     );
   } catch (_) {
     return noScenario;
@@ -129,11 +162,11 @@ Future<Scenario> fetchScenario() async {
 /// scenario, it gives the start time of the launch, from outside the app
 /// (scripts/compare/cost.mjs). Neither SDK records a request to the
 /// collector.
-void reportReady(Scenario scenario) {
-  if (scenario.name == 'none') return;
+void reportReady(String name) {
+  if (name == 'none') return;
   unawaited(
     collectorGet(
-      '$controlUrl/fixture/ready?name=${Uri.encodeQueryComponent(scenario.name)}',
+      '$controlUrl/fixture/ready?name=${Uri.encodeQueryComponent(name)}',
     ).catchError((Object _) => ''),
   );
 }

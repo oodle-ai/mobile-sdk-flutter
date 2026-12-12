@@ -19,7 +19,7 @@ import 'config.dart';
 import 'model.dart';
 import 'network.dart';
 import 'scenario.dart';
-import 'telemetry/reference.dart' show setReferenceDebug;
+import 'telemetry/reference.dart' show setReferenceCrashCase, setReferenceDebug;
 import 'telemetry/sentry.dart' show setSentryDebug;
 import 'telemetry/telemetry.dart';
 
@@ -44,6 +44,13 @@ Future<void> main() async {
   setAppClient(scenario.client);
   final provider = scenario.provider;
   if (provider != null) setProvider(provider);
+  // A crash case names its SDKs and their start order itself.
+  final crash = scenario.crash;
+  if (crash != null) {
+    setCrashSdks(crash.order, crash.gap);
+    setReferenceCrashCase();
+    setSentryDebug(true);
+  }
 
   final status = ValueNotifier('Starting');
   var running = false;

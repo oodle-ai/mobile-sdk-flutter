@@ -50,7 +50,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-      - run: flutter pub get
+      - run: scripts/ci/retry.sh flutter pub get
       - run: dart format --output=none --set-exit-if-changed .
       - run: flutter analyze
       - run: flutter test
@@ -59,7 +59,7 @@ jobs:
       - name: Check the replay events with rrweb
         working-directory: tool
         run: |
-          npm ci
+          "$GITHUB_WORKSPACE/scripts/ci/retry.sh" npm ci
           node rrweb-check.mjs ../build/rrweb
       # The mock collector's parser of the second reference SDK's uploads.
       - run: node --test tool/sentry-intake.test.mjs

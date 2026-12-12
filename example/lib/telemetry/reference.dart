@@ -23,6 +23,16 @@ void setReferenceDebug(bool on) {
   _verbosity = on ? CoreLoggerLevel.debug : CoreLoggerLevel.warn;
 }
 
+bool _crashCase = false;
+
+/// Starts the reference SDK on the next start() as a crash case needs it
+/// (scripts/compare/crash-reporters.sh): with its debug log, and with its
+/// own default for the report of a block as an ANR, as apps have it.
+void setReferenceCrashCase() {
+  _crashCase = true;
+  _verbosity = CoreLoggerLevel.debug;
+}
+
 DatadogSite _site(String name) {
   final lower = name.toLowerCase();
   for (final s in DatadogSite.values) {
@@ -65,11 +75,10 @@ class ReferenceTelemetry implements Telemetry {
         // In seconds.
         longTaskThreshold: 0.2,
         trackFrustrations: true,
-        trackNonFatalAnrs: true,
+        trackNonFatalAnrs: _crashCase ? null : true,
         // With both SDKs on, the reference SDK's HTTP tracking also sees
-        // the Oodle SDK's uploads and the fixture's calls to the mock
-        // collector. They are not app requests, and the Fieldwork One
-        // demo drops them the same way.
+        // the Oodle SDK's uploads. They are not app requests, and the
+        // Fieldwork One demo drops them the same way.
         resourceEventMapper: (event) =>
             event.resource.url.startsWith(collectorUrl) ? null : event,
       ),
@@ -103,7 +112,7 @@ class ReferenceTelemetry implements Telemetry {
   }) async {
     // The replay probe reads the debug log to see what the SDK records
     // and uploads; a scenario can turn it on too (setReferenceDebug).
-    DatadogSdk.instance.sdkVerbosity = referenceProbe != null
+    DatadogSdk.instance.sdkVerbosity = referenceProbe != null && !live
         ? CoreLoggerLevel.debug
         : _verbosity;
     // runApp sets the SDK's Flutter and platform error handlers, which

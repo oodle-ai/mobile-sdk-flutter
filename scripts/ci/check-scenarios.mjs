@@ -27,13 +27,12 @@
 // Usage: check-scenarios.mjs --out <collector dir> --platform android|ios
 import fs from 'node:fs';
 import path from 'node:path';
-import { check, checkCollectorFields, finish, opt, outDir, readNdjson } from './collector-lib.mjs';
+import { check, checkCollectorFields, finish, opt, outDir, readNdjson, DART_ERROR_MESSAGE } from './collector-lib.mjs';
 
 const out = outDir();
 const platform = opt('platform', 'android');
 
 // Keep in sync with example/lib/scenario.dart and example/lib/fixture_native.dart.
-const DART_ERROR_MESSAGE = 'Fixture Dart error';
 const NATIVE_CRASH_MESSAGE = 'Fixture native crash';
 const OFFLINE_ACTIONS = 3;
 

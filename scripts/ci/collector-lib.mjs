@@ -6,6 +6,9 @@ import path from 'node:path';
 
 const args = process.argv.slice(2);
 
+/** The message of the app's Dart error (example/lib/scenario.dart). */
+export const DART_ERROR_MESSAGE = 'Fixture Dart error';
+
 /** The value after `--<name>` on the command line, or `fallback`. */
 export const opt = (name, fallback) => (args.includes(`--${name}`) ? args[args.indexOf(`--${name}`) + 1] : fallback);
 

@@ -50,10 +50,18 @@ Future<int> appGet(String url) async {
   }
 }
 
-/// A GET to the control channel of the mock collector. It runs on a
-/// dart:io HttpClient; neither SDK records a request to the collector.
+/// The overrides of dart:io itself, with no SDK in them.
+class _NoSdk extends HttpOverrides {}
+
+/// A client for the control channel of the mock collector. No SDK sees its
+/// requests, also in a live build, where the control channel is not the
+/// collector that the SDKs skip.
+HttpClient _controlClient() =>
+    HttpOverrides.runWithHttpOverrides(HttpClient.new, _NoSdk());
+
+/// A GET to the control channel of the mock collector.
 Future<String> collectorGet(String url, {Duration? timeout}) async {
-  final client = HttpClient();
+  final client = _controlClient();
   try {
     Future<String> get() async {
       final req = await client.getUrl(Uri.parse(url));
@@ -72,7 +80,7 @@ Future<String> collectorGet(String url, {Duration? timeout}) async {
 /// A POST of JSON to the control channel of the mock collector, as
 /// [collectorGet].
 Future<void> collectorPost(String url, String body) async {
-  final client = HttpClient();
+  final client = _controlClient();
   try {
     final req = await client.postUrl(Uri.parse(url));
     req.headers.contentType = ContentType.json;
