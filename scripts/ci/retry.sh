@@ -34,7 +34,10 @@ retry() {
 }
 
 # The log lines of a download that failed for a reason outside the build.
-TRANSIENT_PATTERN='status code (429|5[0-9][0-9])|HTTP (429|5[0-9][0-9])|timed out|Connection (reset|refused)|UnknownHostException|Premature end of|Remote host terminated|SSL peer shut down|Temporary failure in name resolution|Failed to connect to|couldn.t be downloaded|CDN: trunk URL'
+# They name the package tools (Gradle, CocoaPods) and not a general network
+# error: a test or an app can print "timed out" or "Connection refused" for
+# a real reason, and a retry would hide it.
+TRANSIENT_PATTERN='Could not (GET|HEAD|download) |Received status code (429|5[0-9][0-9])|CDN: trunk URL|UnknownHostException'
 
 # retry_transient <command> [args...]: like retry, but only for a command
 # whose log has a line of TRANSIENT_PATTERN.
