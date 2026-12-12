@@ -41,6 +41,11 @@ import UIKit
           result(FlutterMethodNotImplemented)
           return
         }
+      case "block":
+        // The main thread sleeps. The simulator takes only debug builds, where
+        // the Oodle watchdog does not run, so CI does not use this on iOS.
+        let seconds = Double(arguments?["ms"] as? Int ?? 0) / 1000
+        fault = { Thread.sleep(forTimeInterval: seconds) }
       default:
         result(FlutterMethodNotImplemented)
         return

@@ -394,9 +394,9 @@ Future<void> reportPendingCrash([Future<NativeCrash?>? pending]) async {
     ),
     'exception_type': crash.type,
     'exception_stacktrace': _clip(crash.stack, _maxStackChars),
-    // A system ANR record ended the app too, so it counts as a crash.
-    'error_source': crash.source == 'anr'
-        ? ErrorSource.anr
+    // An ANR or a hang that ended the app counts as a crash too.
+    'error_source': crash.source == 'anr' || crash.source == 'app_hang'
+        ? crash.source
         : ErrorSource.native,
     'error_is_crash': 1,
     'error_handling': 'unhandled',

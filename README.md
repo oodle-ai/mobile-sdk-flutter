@@ -151,7 +151,7 @@ the app.
 | `traceSampleRate` | `100` | Percentage of traced requests marked as sampled |
 | `sendClientSpans` | `true` | A client span to Oodle APM for each sampled request that gets trace headers |
 | `nativeCrashReporting` | `true` | JVM exceptions and system crash records (Android), NSExceptions and fatal signals (iOS) |
-| `trackAnrs` | `true` | Main thread watchdog: ANRs (Android) and app hangs (iOS). It does not run in debug builds |
+| `trackAnrs` | `true` | Main thread watchdog: ANRs (Android) and app hangs (iOS). On iOS, an app that ends while its main thread is blocked sends the hang as a crash at the next start. It does not run in debug builds |
 | `anrThresholdMs` | 5000 Android, 2000 iOS | Main thread block that counts. At most 60000 |
 | `longTaskThresholdMs` | `200` | UI isolate block that counts as a long task. `0` turns long tasks off; values under 50 become 50 |
 | `vitals` | `true` | Frame rate, slow and frozen frames, memory and CPU per view |

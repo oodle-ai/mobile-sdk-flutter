@@ -358,16 +358,20 @@ void main() {
       await h.dispose();
     });
 
-    Future<void> initWithCrash(Map<String, Object?>? lastContext) async {
+    Future<void> initWithCrash(
+      Map<String, Object?>? lastContext, {
+      String type = 'SIGSEGV',
+      String source = 'ios',
+    }) async {
       h = await startRum(
         config: configWith(),
         init: false,
-        setUpNative: (n) => n.pendingCrash = const NativeCrash(
+        setUpNative: (n) => n.pendingCrash = NativeCrash(
           timestamp: 1700000000000,
-          type: 'SIGSEGV',
+          type: type,
           message: 'Segmentation fault',
           stack: '#0 libapp.so',
-          source: 'ios',
+          source: source,
         ),
       );
       if (lastContext != null) storage.setJson('last_context', lastContext);
@@ -400,6 +404,19 @@ void main() {
       expect(e['service_version'], '0.9.0');
       expect(e['app_build_id'], '41');
       expect(e['timestamp'], '2023-11-14T22:13:20.000Z');
+    });
+
+    test('a hang that ended the app is a crash with its own source', () async {
+      await initWithCrash(
+        {'session_id': 'last-session', 'sampled': true},
+        type: 'AppHang',
+        source: 'app_hang',
+      );
+      final e = h.events('error').single;
+      expect(e['error_is_crash'], 1);
+      expect(e['error_source'], 'app_hang');
+      expect(e['exception_type'], 'AppHang');
+      expect(e['session_id'], 'last-session');
     });
 
     test('no crash event for a last session that was not sampled', () async {
