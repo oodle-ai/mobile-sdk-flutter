@@ -176,6 +176,11 @@ the iOS background task. Do not move logic to native code.
   again after a frame, and the next capture walks again. The diff and
   the serialization run in later turns. A `truncated` snapshot keeps the
   views after its last node.
+- The SDK adds no error listener to the main isolate by itself: the VM
+  then stops calling `PlatformDispatcher.onError`, and the app's handler
+  gets no error. When another SDK has a listener and Oodle did not start
+  first, the app calls `OodleRum.trackIsolateErrors(Isolate.current)`
+  (the example does, `example/lib/telemetry/oodle.dart`).
 - Rage taps are counted per widget (element), not per name: under
   `maskAll`, different buttons have the same name.
 - `maskAll` removes tap text only while replay is on (`masksTapText`), so
