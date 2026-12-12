@@ -275,8 +275,9 @@ dart format --output=none --set-exit-if-changed . && flutter analyze && flutter 
   public, so the job prints no build log and uploads only the measures.
 - A step that downloads dependencies runs through `scripts/ci/retry.sh`.
   A build runs again only through
-  `retry.sh --transient`, and only when its log shows a failed download (a
-  429 or 5xx answer, a timeout). Do not retry a check.
+  `retry.sh --transient`, and only when its log has a failed-download line
+  of Gradle or CocoaPods (a 429 or 5xx answer, a timeout). Do not retry a
+  check or a test.
 
 ## Release
 
