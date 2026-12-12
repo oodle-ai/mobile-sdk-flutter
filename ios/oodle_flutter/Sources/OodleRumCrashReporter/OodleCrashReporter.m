@@ -10,6 +10,7 @@
 #import <stdbool.h>
 #import <stdlib.h>
 #import <string.h>
+#import <sys/sysctl.h>
 #import <sys/ucontext.h>
 #import <time.h>
 #import <unistd.h>
@@ -91,6 +92,8 @@ static uintptr_t StripPointer(uintptr_t address)
 #endif
 }
 
+static int StackFromRegisters(uintptr_t pc, uintptr_t fp, uintptr_t sp, uintptr_t lr, uintptr_t top, void **frames, int max);
+
 /// The stack of the interrupted code, from the signal context: its program
 /// counter, then the return address of each frame on the frame pointer
 /// chain. backtrace() walks from the handler instead, and on the signal
@@ -117,7 +120,15 @@ static int StackFromContext(void *context, void **frames, int max)
 #else
   return 0;
 #endif
-  uintptr_t top = (uintptr_t)pthread_get_stackaddr_np(pthread_self());
+  return StackFromRegisters(pc, fp, sp, lr, (uintptr_t)pthread_get_stackaddr_np(pthread_self()), frames, max);
+}
+
+/// The stack from the registers of a thread: its program counter, then the
+/// return address of each frame on the frame pointer chain. [top] is the
+/// top of the stack of the thread, or 0 when it is not known.
+static int StackFromRegisters(uintptr_t pc, uintptr_t fp, uintptr_t sp, uintptr_t lr, uintptr_t top, void **frames, int max)
+{
+  if (max <= 0) return 0;
   int count = 0;
   frames[count++] = (void *)pc;
   bool fpValid = fp >= sp && fp + 2 * sizeof(uintptr_t) <= top && (fp % sizeof(uintptr_t)) == 0;
@@ -301,6 +312,203 @@ static void OodleSignalHandler(int sig, siginfo_t *info, void *context)
   }
 }
 
+// MARK: - Mach exceptions
+//
+// A crash reporter that started before this one can take the Mach
+// exception of a fault (the kernel sends it before any signal), and then
+// put back the signal handlers that it found at its start. The handler of
+// this SDK, installed later, never runs. So when another handler holds the
+// exception port of the task, this SDK takes the port too. It writes the
+// crash, gives the port back to the earlier handler, and lets the thread
+// fault again: the exception then goes to the earlier handler as if this
+// SDK was not there. Where no earlier handler holds the port, the signal
+// handler above does the work, as before.
+
+#pragma pack(push, 4)
+typedef struct {
+  mach_msg_header_t head;
+  mach_msg_body_t body;
+  mach_msg_port_descriptor_t thread;
+  mach_msg_port_descriptor_t task;
+  NDR_record_t ndr;
+  exception_type_t exception;
+  mach_msg_type_number_t codeCount;
+  int64_t code[2];
+  char padding[512];
+} OodleMachRequest;
+
+typedef struct {
+  mach_msg_header_t head;
+  NDR_record_t ndr;
+  kern_return_t result;
+} OodleMachReply;
+#pragma pack(pop)
+
+/// The exceptions that this SDK reports, as a mask.
+#define kMachMask (EXC_MASK_BAD_ACCESS | EXC_MASK_BAD_INSTRUCTION | EXC_MASK_ARITHMETIC | EXC_MASK_BREAKPOINT)
+#define kMachMaxPorts 14
+
+typedef struct {
+  exception_mask_t masks[kMachMaxPorts];
+  mach_port_t ports[kMachMaxPorts];
+  exception_behavior_t behaviors[kMachMaxPorts];
+  thread_state_flavor_t flavors[kMachMaxPorts];
+  mach_msg_type_number_t count;
+} MachPorts;
+
+static MachPorts gMachPrevious;
+static mach_port_t gMachPort = MACH_PORT_NULL;
+static exception_mask_t gMachOurMask = 0;
+static _Atomic(int) gMachDone = 0;
+
+/// The signal that the kernel makes from an exception.
+static int SignalOfException(exception_type_t exception, int64_t code)
+{
+  switch (exception) {
+    case EXC_BAD_ACCESS: return code == KERN_INVALID_ADDRESS ? SIGSEGV : SIGBUS;
+    case EXC_BAD_INSTRUCTION: return SIGILL;
+    case EXC_ARITHMETIC: return SIGFPE;
+    case EXC_BREAKPOINT: return SIGTRAP;
+    default: return SIGABRT;
+  }
+}
+
+/// Writes the crash file for a thread that took an exception.
+static void WriteMachFile(int sig, thread_t thread)
+{
+  if (gHandled) return;
+  int fd = open(gSignalPath, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+  if (fd < 0) return;
+  WriteAll(fd, "signal ");
+  WriteNumber(fd, sig);
+  WriteAll(fd, "\ntime ");
+  WriteNumber(fd, (long)time(NULL));
+  WriteAll(fd, "\n");
+  void *frames[66];
+  int count = 0;
+#if defined(__arm64__)
+  arm_thread_state64_t state;
+  mach_msg_type_number_t size = ARM_THREAD_STATE64_COUNT;
+  if (thread_get_state(thread, ARM_THREAD_STATE64, (thread_state_t)&state, &size) == KERN_SUCCESS) {
+    pthread_t pthread = pthread_from_mach_thread_np(thread);
+    uintptr_t top = pthread != NULL ? (uintptr_t)pthread_get_stackaddr_np(pthread) : 0;
+    count = StackFromRegisters(StripPointer((uintptr_t)arm_thread_state64_get_pc(state)),
+                               (uintptr_t)arm_thread_state64_get_fp(state),
+                               (uintptr_t)arm_thread_state64_get_sp(state),
+                               StripPointer((uintptr_t)arm_thread_state64_get_lr(state)),
+                               top, frames, 64);
+  }
+#elif defined(__x86_64__)
+  x86_thread_state64_t state;
+  mach_msg_type_number_t size = x86_THREAD_STATE64_COUNT;
+  if (thread_get_state(thread, x86_THREAD_STATE64, (thread_state_t)&state, &size) == KERN_SUCCESS) {
+    pthread_t pthread = pthread_from_mach_thread_np(thread);
+    uintptr_t top = pthread != NULL ? (uintptr_t)pthread_get_stackaddr_np(pthread) : 0;
+    count = StackFromRegisters((uintptr_t)state.__rip, (uintptr_t)state.__rbp, (uintptr_t)state.__rsp, 0, top, frames, 64);
+  }
+#endif
+  if (count > 0) backtrace_symbols_fd(frames, count, fd);
+  close(fd);
+}
+
+/// Gives the exception ports back to the handlers that held them.
+static void RestoreMachPorts(void)
+{
+  for (mach_msg_type_number_t i = 0; i < gMachPrevious.count; i++) {
+    exception_mask_t mask = gMachPrevious.masks[i] & gMachOurMask;
+    if (mask == 0) continue;
+    task_set_exception_ports(mach_task_self(), mask, gMachPrevious.ports[i], gMachPrevious.behaviors[i], gMachPrevious.flavors[i]);
+  }
+}
+
+static void *MachThread(void *unused)
+{
+  (void)unused;
+  pthread_setname_np("oodle-rum-mach");
+  // A fault of this thread must not come back here.
+  thread_set_exception_ports(mach_thread_self(), kMachMask, MACH_PORT_NULL, EXCEPTION_DEFAULT, THREAD_STATE_NONE);
+  for (;;) {
+    OodleMachRequest request;
+    memset(&request, 0, sizeof(request));
+    kern_return_t kr = mach_msg(&request.head, MACH_RCV_MSG | MACH_RCV_LARGE, 0, sizeof(request), gMachPort, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+    if (kr != KERN_SUCCESS) {
+      // A message that is too large is not an exception of the kernel.
+      if (kr == MACH_RCV_TOO_LARGE) continue;
+      return NULL;
+    }
+    // Only the first exception is ours. The earlier handlers hold the ports
+    // after that, so a later message came before the ports were back.
+    int expected = 0;
+    if (atomic_compare_exchange_strong(&gMachDone, &expected, 1)) {
+      WriteMachFile(SignalOfException(request.exception, request.codeCount > 0 ? request.code[0] : 0), request.thread.name);
+      RestoreMachPorts();
+    }
+    // The thread runs the same instruction again and faults again. Its
+    // exception goes to the handler that held the port before this SDK.
+    OodleMachReply reply;
+    memset(&reply, 0, sizeof(reply));
+    reply.head.msgh_bits = MACH_MSGH_BITS(MACH_MSGH_BITS_REMOTE(request.head.msgh_bits), 0);
+    reply.head.msgh_remote_port = request.head.msgh_remote_port;
+    reply.head.msgh_local_port = MACH_PORT_NULL;
+    reply.head.msgh_size = sizeof(reply);
+    reply.head.msgh_id = request.head.msgh_id + 100;
+    reply.ndr = NDR_record;
+    reply.result = KERN_SUCCESS;
+    mach_msg(&reply.head, MACH_SEND_MSG, sizeof(reply), 0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+  }
+}
+
+static bool IsDebugged(void)
+{
+  struct kinfo_proc info;
+  size_t size = sizeof(info);
+  int name[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()};
+  memset(&info, 0, sizeof(info));
+  if (sysctl(name, 4, &info, &size, NULL, 0) != 0) return false;
+  return (info.kp_proc.p_flag & P_TRACED) != 0;
+}
+
+/// Takes the exception port for the exceptions that another handler holds.
+static void InstallMachHandler(void)
+{
+  // A debugger holds the ports on purpose, and stops the process itself.
+  if (IsDebugged()) return;
+  MachPorts previous;
+  memset(&previous, 0, sizeof(previous));
+  previous.count = kMachMaxPorts;
+  if (task_get_exception_ports(mach_task_self(), kMachMask, previous.masks, &previous.count, previous.ports, previous.behaviors, previous.flavors) != KERN_SUCCESS) return;
+  exception_mask_t mask = 0;
+  for (mach_msg_type_number_t i = 0; i < previous.count; i++) {
+    if (previous.ports[i] != MACH_PORT_NULL && previous.ports[i] != MACH_PORT_DEAD) mask |= previous.masks[i] & kMachMask;
+  }
+  // No other handler holds a port: the signal handler is enough.
+  if (mask == 0) return;
+  mach_port_t port = MACH_PORT_NULL;
+  if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &port) != KERN_SUCCESS) return;
+  if (mach_port_insert_right(mach_task_self(), port, port, MACH_MSG_TYPE_MAKE_SEND) != KERN_SUCCESS) {
+    mach_port_deallocate(mach_task_self(), port);
+    return;
+  }
+  gMachPrevious = previous;
+  gMachPort = port;
+  gMachOurMask = mask;
+  pthread_attr_t attr;
+  pthread_attr_init(&attr);
+  pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+  pthread_t thread;
+  int started = pthread_create(&thread, &attr, MachThread, NULL);
+  pthread_attr_destroy(&attr);
+  if (started != 0) {
+    mach_port_deallocate(mach_task_self(), port);
+    gMachPort = MACH_PORT_NULL;
+    return;
+  }
+  if (task_set_exception_ports(mach_task_self(), mask, port, EXCEPTION_DEFAULT | MACH_EXCEPTION_CODES, THREAD_STATE_NONE) != KERN_SUCCESS) {
+    // The thread waits on a port that no exception comes to.
+    gMachOurMask = 0;
+  }
+}
+
 static void OodleExceptionHandler(NSException *exception)
 {
   gHandled = 1;
@@ -383,6 +591,7 @@ static NSString *SignalName(int sig)
       gPrevious[sig] = current;
       sigaction(sig, &action, NULL);
     }
+    InstallMachHandler();
     InstallSignalStack();
     if (![NSThread isMainThread]) {
       dispatch_async(dispatch_get_main_queue(), ^{
