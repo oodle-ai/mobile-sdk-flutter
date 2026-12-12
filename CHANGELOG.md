@@ -6,6 +6,9 @@
   (`error_source` `app_hang`, `exception_type` `AppHang`) at the next
   start, on the session that hung. Before, only a hang that ended was
   reported. It has no stack, and needs `trackAnrs` (on by default).
+- Docs: how to record the errors of the root zone when another SDK has an
+  error listener on the main isolate and Oodle did not start first
+  (`OodleRum.trackIsolateErrors(Isolate.current)`).
 
 ## 0.1.1
 

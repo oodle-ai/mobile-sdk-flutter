@@ -253,6 +253,17 @@ does not reach these handlers. Call
 `IsolateError`; the isolate sends only the text of the error and of its
 stack). `Isolate.run` and `compute` give the error to the caller.
 
+Another SDK can add an error listener to the main isolate. The Dart VM
+then gives the uncaught errors of the root zone (for example, a throw in
+a timer) to the listeners only, and not to `PlatformDispatcher.onError`.
+`OodleRum.runApp` is not in the root zone when it starts the app first,
+so it records those errors in its zone. When another SDK starts first,
+the app runs in the root zone: call
+`OodleRum.trackIsolateErrors(Isolate.current)` after `OodleRum.init` (or
+in the app function of `OodleRum.runApp`). Do not call it when no other
+SDK listens: the VM then gives errors to the SDK's listener, and not to
+`PlatformDispatcher.onError`, so a handler of the app does not run.
+
 With `nativeCrashReporting`, native code writes a crash to disk when it
 occurs:
 

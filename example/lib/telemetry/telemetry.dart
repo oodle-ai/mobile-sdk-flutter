@@ -51,6 +51,8 @@ class _Many implements Telemetry {
     final status = List.filled(order.length, '');
     Future<void> startFrom(int i) async {
       if (i == order.length) return next();
+      final sdk = order[i];
+      if (sdk is OodleTelemetry) sdk.otherSdkFirst = i > 0;
       status[i] = await order[i].start(
         consent: consent,
         replay: replay,
