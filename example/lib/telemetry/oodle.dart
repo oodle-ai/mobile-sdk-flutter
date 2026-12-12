@@ -1,3 +1,5 @@
+import 'dart:isolate';
+
 import 'package:flutter/widgets.dart';
 import 'package:oodle_flutter/oodle_flutter.dart';
 
@@ -8,6 +10,10 @@ import 'types.dart';
 /// The Oodle SDK, set up as an app sets it up.
 class OodleTelemetry implements Telemetry {
   bool _enabled = false;
+
+  /// True when another SDK started before Oodle (set by the code that
+  /// starts several SDKs).
+  bool otherSdkFirst = false;
   String? _currentView;
   bool _viewReady = false;
   bool _displayed = false;
@@ -55,6 +61,14 @@ class OodleTelemetry implements Telemetry {
     // it rejects, it logs the reason and runs the app with no SDK.
     await OodleRum.runApp(_config(consent: consent, replay: replay), () async {
       _enabled = OodleRum.isInitialized();
+      // Another SDK can add an error listener to the main isolate (the
+      // reference SDKs do). The VM then gives an uncaught error of the
+      // root zone to the listeners only, and never to
+      // PlatformDispatcher.onError. Oodle runs the app in the root zone
+      // when it did not start first. This call records those errors.
+      if (_enabled && otherSdkFirst) {
+        OodleRum.trackIsolateErrors(Isolate.current);
+      }
       await next();
     });
     return _enabled ? 'Oodle enabled' : 'Oodle configuration rejected';
