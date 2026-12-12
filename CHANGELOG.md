@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Docs: how to record the errors of the root zone when another SDK has an
+  error listener on the main isolate and Oodle did not start first
+  (`OodleRum.trackIsolateErrors(Isolate.current)`).
+
 ## 0.1.1
 
 ### Fixes
